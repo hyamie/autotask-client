@@ -42,6 +42,16 @@ class TestForUpdate:
         assert data["id"] == 1
         assert data["status"] == 5
 
+    def test_explicit_none_is_sent_as_null(self):
+        ticket = Ticket.model_validate({"id": 1, "contractID": None})
+        data = ticket.for_update()
+        assert data == {"id": 1, "contractID": None}
+
+    def test_unset_fields_are_omitted(self):
+        ticket = Ticket(id=1, status=5)
+        data = ticket.for_update()
+        assert data == {"id": 1, "status": 5}
+
     def test_raises_without_id(self):
         ticket = Ticket(title="Test")
         with pytest.raises(ValueError, match="Cannot update"):

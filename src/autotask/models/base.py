@@ -36,10 +36,17 @@ class AutotaskModel(BaseModel):
         return self.model_dump(mode="json", exclude_none=True, exclude={"id"})
 
     def for_update(self) -> dict[str, Any]:
-        """Serialize for PATCH — includes id, excludes None fields."""
+        """Serialize for PATCH: id plus every field that was set, an explicit None as null.
+
+        A PATCH changes only the fields it names, so a field left unset is omitted, while a
+        field set to None is sent as null: that is the only way to clear a value, such as a
+        ticket's contractID. Dropping it would answer success and change nothing.
+        """
         if self.id is None:
             raise ValueError("Cannot update entity without id")
-        return self.model_dump(mode="json", exclude_none=True)
+        data = self.model_dump(mode="json", exclude_unset=True)
+        data["id"] = self.id
+        return data
 
 
 def get_model_class(entity_type: str) -> type[AutotaskModel] | None:
