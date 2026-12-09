@@ -200,6 +200,18 @@ class TestAutotaskUpdateMany:
         mock_manager.update_fields.assert_not_called()
 
     @pytest.mark.asyncio
+    async def test_a_lone_surrogate_writes_nothing(self, mock_manager):
+        from autotask.mcp_server import autotask_update_many
+
+        updates = [
+            {"id": 1, "fields": {"title": "ok"}, "parent_id": 55},
+            {"id": 2, "fields": {"title": "bad \ud800"}, "parent_id": 55},
+        ]
+        data = json.loads(await autotask_update_many("Tasks", updates))
+        assert "id 2" in data["error"] and "nothing was written" in data["error"]
+        mock_manager.update_fields.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_an_unmodeled_child_without_its_parent_writes_nothing(self, mock_manager):
         from autotask.mcp_server import autotask_update_many
 

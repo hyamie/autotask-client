@@ -328,7 +328,9 @@ async def autotask_update_many(
                 write_path(
                     entity, "PATCH", parent_id=item.get("parent_id"), parent_entity=parent_entity
                 )
-            json.dumps(body, allow_nan=False)
+            # Encoded the way httpx sends a JSON body (non-ASCII kept, UTF-8), so a value it
+            # cannot carry (NaN, a lone surrogate) is refused here.
+            json.dumps(body, allow_nan=False, ensure_ascii=False).encode("utf-8")
         except (ValidationError, AutotaskError, ValueError, TypeError) as e:
             return _error(f"id {uid}: {_failure_text(e)}; nothing was written")
     em = await _get_manager()
