@@ -25,8 +25,9 @@ _TABLE = Path(__file__).with_name("entity_paths.json")
 _ALIASES = {"Contacts": "CompanyContacts"}
 
 
-class WriteRouteError(AutotaskError):
-    """The spec gives no route for this write, or the call names the wrong parent."""
+class WriteRouteError(AutotaskError, ValueError):
+    """The spec gives no route for this write, or the call names the wrong parent. A ValueError
+    too, as the missing-parent error it replaces was."""
 
 
 @dataclass(frozen=True)

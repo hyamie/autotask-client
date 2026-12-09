@@ -97,8 +97,9 @@ class EntityManager:
     ) -> AutotaskModel:
         """Create an entity. Returns the created entity."""
         cls = type(entity)
-        # A model with no parent is written at its own path, whatever parent_id says.
-        parent_id = (parent_id or self._extract_parent_id(entity)) if cls._parent_entity else None
+        # A model with no parent field is written at its own path, whatever parent_id says.
+        has_parent = cls._parent_entity or cls._parent_id_field
+        parent_id = (parent_id or self._extract_parent_id(entity)) if has_parent else None
         path = write_path(
             cls._entity_type, "POST", parent_id=parent_id, parent_entity=cls._parent_entity
         )
@@ -118,8 +119,9 @@ class EntityManager:
     ) -> AutotaskModel:
         """Update an entity via PATCH (partial update, safe)."""
         cls = type(entity)
-        # A model with no parent is written at its own path, whatever parent_id says.
-        parent_id = (parent_id or self._extract_parent_id(entity)) if cls._parent_entity else None
+        # A model with no parent field is written at its own path, whatever parent_id says.
+        has_parent = cls._parent_entity or cls._parent_id_field
+        parent_id = (parent_id or self._extract_parent_id(entity)) if has_parent else None
         path = write_path(
             cls._entity_type, "PATCH", parent_id=parent_id, parent_entity=cls._parent_entity
         )
@@ -186,8 +188,8 @@ class EntityManager:
             rows = await self._client.query_all(
                 entity_type, [{"field": "id", "op": "eq", "value": entity_id}]
             )
-        except AutotaskError as e:
-            return {"id": entity_id, "read_back_error": str(e)}
+        except Exception as e:  # noqa: BLE001 - any failure here follows a committed write
+            return {"id": entity_id, "read_back_error": f"{type(e).__name__}: {e}"}
         if not rows:
             return {"id": entity_id, "read_back_error": f"{entity_type} {entity_id} not found"}
         return dict(rows[0])

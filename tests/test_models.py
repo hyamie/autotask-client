@@ -90,11 +90,10 @@ class TestModelRegistry:
 
 class TestChildEntityMetadata:
     def test_task(self):
-        # Written at Projects/{projectID}/Tasks: the REST spec has no top-level Tasks write.
+        # Read at the flat Tasks path; written at Projects/{projectID}/Tasks.
         assert Task._entity_type == "Tasks"
-        assert Task._parent_entity == "Projects"
+        assert Task._parent_entity is None
         assert Task._parent_id_field == "projectID"
-        assert Task._child_path == "Tasks"
 
     def test_project_note(self):
         assert ProjectNote._entity_type == "ProjectNotes"

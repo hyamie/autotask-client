@@ -401,7 +401,7 @@ class TestRawWrites:
         mock_client.patch.return_value = {"itemId": 42}
         mock_client.query_all.side_effect = AutotaskError("query refused")
         result = await manager.update_raw("Opportunities", 42, {"status": 2})
-        assert result == {"id": 42, "read_back_error": "query refused"}
+        assert result == {"id": 42, "read_back_error": "AutotaskError: query refused"}
 
     @pytest.mark.asyncio
     async def test_typed_task_writes_under_its_project(self, manager, mock_client):
@@ -420,3 +420,27 @@ class TestRawWrites:
         mock_client.post.assert_called_once_with(
             "Tickets", json={"title": "T", "status": 1, "companyID": 2}
         )
+
+    @pytest.mark.asyncio
+    async def test_read_back_timeout_still_reports_the_written_id(self, manager, mock_client):
+        mock_client.get.return_value = {"info": {"canCreate": True}}
+        mock_client.post.return_value = {"itemId": 71}
+        mock_client.query_all.side_effect = RuntimeError("read timeout after retries")
+        result = await manager.create_raw("Opportunities", {"title": "x"})
+        assert result == {"id": 71, "read_back_error": "RuntimeError: read timeout after retries"}
+
+    @pytest.mark.asyncio
+    async def test_task_reads_and_deletes_keep_the_flat_path(self, manager, mock_client):
+        from autotask.models import Task
+
+        mock_client.get.return_value = {"item": {"id": 9, "projectID": 3}}
+        await manager.get(Task, 9, parent_id=3)
+        mock_client.get.assert_called_once_with("Tasks/9")
+        await manager.delete(Task, 9, parent_id=3)
+        mock_client.delete.assert_called_once_with("Tasks/9")
+
+    @pytest.mark.asyncio
+    async def test_missing_parent_is_still_a_value_error(self, manager):
+        note = ProjectNote(title="Note", noteType=5, publish=1)
+        with pytest.raises(ValueError):
+            await manager.create(note)

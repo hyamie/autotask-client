@@ -10,10 +10,10 @@ from autotask.models.base import AutotaskModel
 
 class Task(AutotaskModel):
     _entity_type: ClassVar[str] = "Tasks"
-    # Written at Projects/{projectID}/Tasks (the REST spec has no top-level Tasks write).
-    _parent_entity: ClassVar[str | None] = "Projects"
+    # Reads and deletes use the flat Tasks path; writes go to Projects/{projectID}/Tasks (the REST
+    # spec has no top-level Tasks write), so only the write's parent id comes from projectID.
+    _parent_entity: ClassVar[str | None] = None
     _parent_id_field: ClassVar[str | None] = "projectID"
-    _child_path: ClassVar[str | None] = "Tasks"
 
     projectID: int | None = None
     title: str | None = None
