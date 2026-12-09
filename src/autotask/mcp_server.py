@@ -21,6 +21,7 @@ from fastmcp import FastMCP
 from autotask.client import AutotaskClient
 from autotask.config import AutotaskConfig
 from autotask.entities.manager import EntityManager
+from autotask.entity_paths import write_path
 from autotask.exceptions import AutotaskError
 from autotask.models.base import AutotaskModel, get_model_class
 from autotask.query import Q
@@ -283,6 +284,8 @@ def _failure_text(e: Exception) -> str:
     """The message a tool returns for a failed write."""
     if isinstance(e, ValidationError):
         return f"Field validation failed: {e.errors(include_url=False)}"
+    if isinstance(e, (ValueError, TypeError)) and not isinstance(e, AutotaskError):
+        return f"Field values cannot be sent as JSON: {e}"
     return str(e) if isinstance(e, AutotaskError) else "Internal error"
 
 
@@ -300,8 +303,9 @@ async def autotask_update_many(
 
     Args:
         entity: Entity type name (e.g., Opportunities, Tickets).
-        updates: Up to 50 items, each {"id": <int>, "fields": {...}, "parent_id": <int, child
-            entities only; passing it saves a lookup per item>}. Only the named fields change.
+        updates: Up to 50 items, each {"id": <int>, "fields": {...}, "parent_id": <int>}.
+            parent_id is required for an unmodeled child entity; a modeled one looks it up
+            when omitted, one extra request per item. Only the named fields change.
         parent_entity: Parent entity name, only for a child entity with more than one parent.
 
     Returns one result per id: ok with the updated fields as Autotask now holds them, or the
@@ -312,12 +316,21 @@ async def autotask_update_many(
     if problem := _batch_problem(updates):
         return _error(problem)
     model_class = get_model_class(entity)
-    if model_class is not None:
-        for item in updates:
-            try:
-                model_class.model_validate({**item["fields"], "id": item["id"]})
-            except ValidationError as e:
-                return _error(f"id {item['id']}: {_failure_text(e)}; nothing was written")
+    for item in updates:
+        # Everything a write could refuse locally is refused here, before the first write:
+        # the field values as the PATCH will encode them, and (unmodeled) the route.
+        uid, fields = item["id"], item["fields"]
+        try:
+            if model_class is not None:
+                body: Any = model_class.model_validate({**fields, "id": uid}).for_update()
+            else:
+                body = fields
+                write_path(
+                    entity, "PATCH", parent_id=item.get("parent_id"), parent_entity=parent_entity
+                )
+            json.dumps(body, allow_nan=False)
+        except (ValidationError, AutotaskError, ValueError, TypeError) as e:
+            return _error(f"id {uid}: {_failure_text(e)}; nothing was written")
     em = await _get_manager()
     results: list[dict[str, Any]] = []
     in_a_row = 0
@@ -340,7 +353,11 @@ async def autotask_update_many(
             # Written, but not read back: never report fields Autotask was not seen to hold.
             results.append({"id": uid, "ok": True, "read_back_error": row["read_back_error"]})
         else:
-            results.append({"id": uid, "ok": True, "now": {k: row.get(k) for k in fields}})
+            result: dict[str, Any] = {"id": uid, "ok": True, "now": {k: row[k] for k in fields if k in row}}
+            if missing := [k for k in fields if k not in row]:
+                # Autotask omits some fields from a row (an empty UDF, for one): unseen, not null.
+                result["not_returned"] = missing
+            results.append(result)
     updated = sum(1 for r in results if r["ok"])
     return json.dumps(
         {

@@ -188,6 +188,42 @@ class TestAutotaskUpdateMany:
         assert data["results"] == [{"id": 1, "ok": True, "read_back_error": "AutotaskError: x"}]
 
     @pytest.mark.asyncio
+    async def test_a_value_json_cannot_carry_writes_nothing(self, mock_manager):
+        from autotask.mcp_server import autotask_update_many
+
+        updates = [
+            {"id": 1, "fields": {"estimatedHours": 1}, "parent_id": 55},
+            {"id": 2, "fields": {"estimatedHours": "NaN"}, "parent_id": 55},
+        ]
+        data = json.loads(await autotask_update_many("Tasks", updates))
+        assert "id 2" in data["error"] and "nothing was written" in data["error"]
+        mock_manager.update_fields.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_an_unmodeled_child_without_its_parent_writes_nothing(self, mock_manager):
+        from autotask.mcp_server import autotask_update_many
+
+        updates = [
+            {"id": 1, "fields": {"isCompleted": True}, "parent_id": 55},
+            {"id": 2, "fields": {"isCompleted": True}},
+        ]
+        data = json.loads(await autotask_update_many("TicketChecklistItems", updates))
+        assert "id 2" in data["error"] and "pass parent_id" in data["error"]
+        mock_manager.update_fields.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_field_missing_from_the_read_back_is_not_reported_as_null(self, mock_manager):
+        from autotask.mcp_server import autotask_update_many
+
+        mock_manager.update_fields.return_value = {"id": 5, "status": 5}
+        data = json.loads(
+            await autotask_update_many("Tickets", [{"id": 5, "fields": {"status": 5, "contractID": None}}])
+        )
+        assert data["results"] == [
+            {"id": 5, "ok": True, "now": {"status": 5}, "not_returned": ["contractID"]}
+        ]
+
+    @pytest.mark.asyncio
     async def test_a_bad_field_value_on_a_modeled_entity_writes_nothing(self, mock_manager):
         from autotask.mcp_server import autotask_update_many
 
