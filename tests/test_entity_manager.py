@@ -458,3 +458,19 @@ class TestRawWrites:
         mock_client.patch.assert_called_once_with(
             "Projects/3/Tasks", json={"id": 9, "title": "Renamed"}
         )
+
+    @pytest.mark.asyncio
+    async def test_update_fields_reads_a_modeled_record_back(self, manager, mock_client):
+        mock_client.patch.return_value = {"itemId": 5}
+        mock_client.query_all.return_value = [{"id": 5, "status": 5, "title": "T"}]
+        row = await manager.update_fields("Tickets", 5, {"status": 5})
+        assert row == {"id": 5, "status": 5, "title": "T"}
+        mock_client.patch.assert_called_once_with("Tickets", json={"status": 5, "id": 5})
+
+    @pytest.mark.asyncio
+    async def test_update_fields_writes_an_unmodeled_record_raw(self, manager, mock_client):
+        mock_client.get.return_value = {"info": {"canUpdate": True}}
+        mock_client.patch.return_value = {"itemId": 9}
+        mock_client.query_all.return_value = [{"id": 9, "status": 2}]
+        assert await manager.update_fields("Opportunities", 9, {"status": 2}) == {"id": 9, "status": 2}
+        mock_client.patch.assert_called_once_with("Opportunities", json={"status": 2, "id": 9})

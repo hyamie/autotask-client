@@ -184,6 +184,25 @@ class EntityManager:
         await self._client.patch(path, json={**fields, "id": entity_id})
         return await self._read_back(entity_type, entity_id)
 
+    async def update_fields(
+        self,
+        entity_type: str,
+        entity_id: int,
+        fields: dict[str, Any],
+        *,
+        parent_id: int | None = None,
+        parent_entity: str | None = None,
+    ) -> dict[str, Any]:
+        """PATCH the named fields of one record, modeled or not, and return the record as
+        Autotask holds it after the write (a PATCH answers with little more than the id)."""
+        model_class = get_model_class(entity_type)
+        if model_class is None:
+            return await self.update_raw(
+                entity_type, entity_id, fields, parent_id=parent_id, parent_entity=parent_entity
+            )
+        await self.update(model_class.model_validate({**fields, "id": entity_id}), parent_id=parent_id)
+        return await self._read_back(entity_type, entity_id)
+
     async def _require_capability(self, entity_type: str, capability: str) -> None:
         """Autotask's own canCreate/canUpdate flag, read once per entity per process."""
         if entity_type not in self._capabilities:
