@@ -122,12 +122,28 @@ class EntityManager:
         # A model with no parent field is written at its own path, whatever parent_id says.
         has_parent = cls._parent_entity or cls._parent_id_field
         parent_id = (parent_id or self._extract_parent_id(entity)) if has_parent else None
+        if has_parent and parent_id is None and cls._parent_id_field and entity.id is not None:
+            # An update names the record, not its parent: read the parent id off the record.
+            parent_id = await self._parent_of(cls, entity.id)
         path = write_path(
             cls._entity_type, "PATCH", parent_id=parent_id, parent_entity=cls._parent_entity
         )
         result = await self._client.patch(path, json=entity.for_update())
         item = result.get("item", result)
         return cls.model_validate(item)
+
+    async def _parent_of(self, cls: type[AutotaskModel], entity_id: int) -> int | None:
+        field = cls._parent_id_field
+        assert field is not None
+        rows = await self._client.query_all(
+            cls._entity_type,
+            [{"field": "id", "op": "eq", "value": entity_id}],
+            include_fields=[field],
+        )
+        if not rows:
+            raise AutotaskNotFoundError(f"{cls._entity_type} {entity_id} not found")
+        value = rows[0].get(field)
+        return int(value) if value is not None else None
 
     async def create_raw(
         self,

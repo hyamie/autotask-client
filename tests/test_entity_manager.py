@@ -444,3 +444,17 @@ class TestRawWrites:
         note = ProjectNote(title="Note", noteType=5, publish=1)
         with pytest.raises(ValueError):
             await manager.create(note)
+
+    @pytest.mark.asyncio
+    async def test_task_update_reads_its_project_when_none_is_given(self, manager, mock_client):
+        from autotask.models import Task
+
+        mock_client.query_all.return_value = [{"id": 9, "projectID": 3}]
+        mock_client.patch.return_value = {"item": {"id": 9, "projectID": 3, "title": "Renamed"}}
+        await manager.update(Task(id=9, title="Renamed"))
+        mock_client.query_all.assert_called_once_with(
+            "Tasks", [{"field": "id", "op": "eq", "value": 9}], include_fields=["projectID"]
+        )
+        mock_client.patch.assert_called_once_with(
+            "Projects/3/Tasks", json={"id": 9, "title": "Renamed"}
+        )
