@@ -1,0 +1,1521 @@
+{
+  "source": "https://webservices14.autotask.net/ATServicesRest/swagger/docs/v1",
+  "spec_title": "Datto|Autotask PSA Rest API",
+  "spec_version": "v1",
+  "top_level": {
+    "ActionTypes": [
+      "PATCH",
+      "POST"
+    ],
+    "Appointments": [
+      "PATCH",
+      "POST"
+    ],
+    "BillingItemApprovalLevels": [
+      "POST"
+    ],
+    "BillingItems": [
+      "PATCH"
+    ],
+    "ChangeOrderCharges": [
+      "PATCH",
+      "POST"
+    ],
+    "ChangeRequestLinks": [
+      "POST"
+    ],
+    "ChecklistLibraries": [
+      "PATCH",
+      "POST"
+    ],
+    "ClientPortalUsers": [
+      "PATCH",
+      "POST"
+    ],
+    "ComanagedAssociations": [
+      "PATCH",
+      "POST"
+    ],
+    "Companies": [
+      "PATCH",
+      "POST"
+    ],
+    "CompanyCategories": [
+      "PATCH"
+    ],
+    "CompanyWebhooks": [
+      "PATCH",
+      "POST"
+    ],
+    "ConfigurationItemCategories": [
+      "PATCH",
+      "POST"
+    ],
+    "ConfigurationItemTypes": [
+      "PATCH",
+      "POST"
+    ],
+    "ConfigurationItemWebhooks": [
+      "PATCH",
+      "POST"
+    ],
+    "ConfigurationItems": [
+      "PATCH",
+      "POST"
+    ],
+    "ContactGroups": [
+      "PATCH",
+      "POST"
+    ],
+    "ContactWebhooks": [
+      "PATCH",
+      "POST"
+    ],
+    "ContractExclusionSets": [
+      "PATCH",
+      "POST"
+    ],
+    "ContractServiceAdjustments": [
+      "POST"
+    ],
+    "ContractServiceBundleAdjustments": [
+      "POST"
+    ],
+    "Contracts": [
+      "PATCH",
+      "POST"
+    ],
+    "Countries": [
+      "PATCH"
+    ],
+    "Currencies": [
+      "PATCH"
+    ],
+    "Departments": [
+      "PATCH",
+      "POST"
+    ],
+    "DocumentCategories": [
+      "PATCH",
+      "POST"
+    ],
+    "DocumentChecklistLibraries": [
+      "POST"
+    ],
+    "DomainRegistrars": [
+      "PATCH",
+      "POST"
+    ],
+    "ExpenseReports": [
+      "PATCH",
+      "POST"
+    ],
+    "HolidaySets": [
+      "PATCH",
+      "POST"
+    ],
+    "IntegrationVendorInsights": [
+      "PATCH",
+      "POST"
+    ],
+    "IntegrationVendorWidgets": [
+      "PATCH",
+      "POST"
+    ],
+    "InternalLocationWithBusinessHours": [
+      "PATCH",
+      "POST"
+    ],
+    "InventoryItems": [
+      "PATCH",
+      "POST"
+    ],
+    "InventoryLocations": [
+      "PATCH",
+      "POST"
+    ],
+    "InventoryProducts": [
+      "PATCH",
+      "POST"
+    ],
+    "InventoryTransfers": [
+      "POST"
+    ],
+    "Invoices": [
+      "PATCH"
+    ],
+    "KnowledgeBaseCategories": [
+      "PATCH",
+      "POST"
+    ],
+    "Opportunities": [
+      "PATCH",
+      "POST"
+    ],
+    "OpportunityCategories": [
+      "PATCH"
+    ],
+    "OrganizationalLevelAssociations": [
+      "PATCH",
+      "POST"
+    ],
+    "PaymentTerms": [
+      "PATCH",
+      "POST"
+    ],
+    "PriceListMaterialCodes": [
+      "PATCH"
+    ],
+    "PriceListProductTiers": [
+      "PATCH"
+    ],
+    "PriceListProducts": [
+      "PATCH"
+    ],
+    "PriceListRoles": [
+      "PATCH"
+    ],
+    "PriceListServiceBundles": [
+      "PATCH"
+    ],
+    "PriceListServices": [
+      "PATCH"
+    ],
+    "PriceListWorkTypeModifiers": [
+      "PATCH"
+    ],
+    "Products": [
+      "PATCH",
+      "POST"
+    ],
+    "Projects": [
+      "PATCH",
+      "POST"
+    ],
+    "PurchaseApprovals": [
+      "PATCH"
+    ],
+    "PurchaseOrders": [
+      "PATCH",
+      "POST"
+    ],
+    "QuoteLocations": [
+      "PATCH",
+      "POST"
+    ],
+    "Quotes": [
+      "PATCH",
+      "POST"
+    ],
+    "Resources": [
+      "PATCH"
+    ],
+    "Roles": [
+      "PATCH",
+      "POST"
+    ],
+    "SalesOrders": [
+      "PATCH"
+    ],
+    "ServiceBundles": [
+      "PATCH",
+      "POST"
+    ],
+    "ServiceCalls": [
+      "PATCH",
+      "POST"
+    ],
+    "Services": [
+      "PATCH",
+      "POST"
+    ],
+    "Subscriptions": [
+      "PATCH",
+      "POST"
+    ],
+    "TagGroups": [
+      "PATCH",
+      "POST"
+    ],
+    "Tags": [
+      "PATCH",
+      "POST"
+    ],
+    "TaskNotes": [
+      "PATCH",
+      "POST"
+    ],
+    "TaxCategories": [
+      "PATCH",
+      "POST"
+    ],
+    "TaxRegions": [
+      "PATCH",
+      "POST"
+    ],
+    "Taxes": [
+      "PATCH",
+      "POST"
+    ],
+    "TicketCategories": [
+      "PATCH"
+    ],
+    "TicketChecklistLibraries": [
+      "POST"
+    ],
+    "TicketNoteWebhooks": [
+      "PATCH",
+      "POST"
+    ],
+    "TicketWebhooks": [
+      "PATCH",
+      "POST"
+    ],
+    "Tickets": [
+      "PATCH",
+      "POST"
+    ],
+    "TimeEntries": [
+      "PATCH",
+      "POST"
+    ],
+    "UserDefinedFieldDefinitions": [
+      "PATCH",
+      "POST"
+    ],
+    "WorkTypeModifiers": [
+      "PATCH"
+    ]
+  },
+  "children": {
+    "ArticleAttachments": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ArticleConfigurationItemCategoryAssociations": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "ConfigurationItemCategoryAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ArticleNotes": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ArticlePlainTextContent": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "PlainTextContent",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "ArticleTagAssociations": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "TagAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ArticleTicketAssociations": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "TicketAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ArticleToArticleAssociations": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "ArticleAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ArticleToDocumentAssociations": [
+      {
+        "parent": "KnowledgeBaseArticles",
+        "path": "DocumentAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ChecklistLibraryChecklistItems": [
+      {
+        "parent": "ChecklistLibraries",
+        "path": "ChecklistItems",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "CompanyAlerts": [
+      {
+        "parent": "Companies",
+        "path": "Alerts",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "CompanyAttachments": [
+      {
+        "parent": "Companies",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "CompanyContacts": [
+      {
+        "parent": "Companies",
+        "path": "Contacts",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "CompanyLocations": [
+      {
+        "parent": "Companies",
+        "path": "Locations",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "CompanyNoteAttachments": [
+      {
+        "parent": "CompanyNotes",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "CompanyNotes": [
+      {
+        "parent": "Companies",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "CompanySiteConfigurations": [
+      {
+        "parent": "Companies",
+        "path": "SiteConfigurations",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "CompanyTeams": [
+      {
+        "parent": "Companies",
+        "path": "Teams",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "CompanyToDos": [
+      {
+        "parent": "Companies",
+        "path": "ToDos",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "CompanyWebhookExcludedResources": [
+      {
+        "parent": "CompanyWebhooks",
+        "path": "ExcludedResources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "CompanyWebhookFields": [
+      {
+        "parent": "CompanyWebhooks",
+        "path": "Fields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "CompanyWebhookUdfFields": [
+      {
+        "parent": "CompanyWebhooks",
+        "path": "UdfFields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemAttachments": [
+      {
+        "parent": "ConfigurationItems",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemBillingProductAssociations": [
+      {
+        "parent": "ConfigurationItems",
+        "path": "BillingProductAssociations",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemCategoryUdfAssociations": [
+      {
+        "parent": "ConfigurationItemCategories",
+        "path": "UdfAssociations",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemNoteAttachments": [
+      {
+        "parent": "ConfigurationItemNotes",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemNotes": [
+      {
+        "parent": "ConfigurationItems",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemRelatedItems": [
+      {
+        "parent": "ConfigurationItems",
+        "path": "RelatedItems",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemWebhookExcludedResources": [
+      {
+        "parent": "ConfigurationItemWebhooks",
+        "path": "ExcludedResources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemWebhookFields": [
+      {
+        "parent": "ConfigurationItemWebhooks",
+        "path": "Fields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ConfigurationItemWebhookUdfFields": [
+      {
+        "parent": "ConfigurationItemWebhooks",
+        "path": "UdfFields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContactBillingProductAssociations": [
+      {
+        "parent": "Contacts",
+        "path": "BillingProductAssociations",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContactGroupContacts": [
+      {
+        "parent": "ContactGroups",
+        "path": "Contacts",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContactWebhookExcludedResources": [
+      {
+        "parent": "ContactWebhooks",
+        "path": "ExcludedResources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContactWebhookFields": [
+      {
+        "parent": "ContactWebhooks",
+        "path": "Fields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContactWebhookUdfFields": [
+      {
+        "parent": "ContactWebhooks",
+        "path": "UdfFields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractBillingRules": [
+      {
+        "parent": "Contracts",
+        "path": "BillingRules",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractBlockHourFactors": [
+      {
+        "parent": "Contracts",
+        "path": "BlockHourFactors",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractBlocks": [
+      {
+        "parent": "Contracts",
+        "path": "Blocks",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractCharges": [
+      {
+        "parent": "Contracts",
+        "path": "Charges",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractExclusionBillingCodes": [
+      {
+        "parent": "Contracts",
+        "path": "ExclusionBillingCodes",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContractExclusionRoles": [
+      {
+        "parent": "Contracts",
+        "path": "ExclusionRoles",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContractExclusionSetExcludedRoles": [
+      {
+        "parent": "ContractExclusionSets",
+        "path": "ExcludedRoles",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContractExclusionSetExcludedWorkTypes": [
+      {
+        "parent": "ContractExclusionSets",
+        "path": "ExcludedWorkTypes",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContractMilestones": [
+      {
+        "parent": "Contracts",
+        "path": "Milestones",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractNoteAttachments": [
+      {
+        "parent": "ContractNotes",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContractNotes": [
+      {
+        "parent": "Contracts",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractRates": [
+      {
+        "parent": "Contracts",
+        "path": "Rates",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractRetainers": [
+      {
+        "parent": "Contracts",
+        "path": "Retainers",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractRoleCosts": [
+      {
+        "parent": "Contracts",
+        "path": "RoleCosts",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractServiceAdjustments": [
+      {
+        "parent": "Contracts",
+        "path": "ServiceAdjustments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContractServiceBundleAdjustments": [
+      {
+        "parent": "Contracts",
+        "path": "ServiceBundleAdjustments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ContractServiceBundles": [
+      {
+        "parent": "Contracts",
+        "path": "ServiceBundles",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractServices": [
+      {
+        "parent": "Contracts",
+        "path": "Services",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ContractTicketPurchases": [
+      {
+        "parent": "Contracts",
+        "path": "TicketPurchases",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "DocumentAttachments": [
+      {
+        "parent": "Documents",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "DocumentChecklistItems": [
+      {
+        "parent": "Documents",
+        "path": "ChecklistItems",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "DocumentChecklistLibraries": [
+      {
+        "parent": "Documents",
+        "path": "ChecklistLibraries",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "DocumentConfigurationItemAssociations": [
+      {
+        "parent": "Documents",
+        "path": "ConfigurationItemAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "DocumentConfigurationItemCategoryAssociations": [
+      {
+        "parent": "Documents",
+        "path": "ConfigurationItemCategoryAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "DocumentNotes": [
+      {
+        "parent": "Documents",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "DocumentPlainTextContent": [
+      {
+        "parent": "Documents",
+        "path": "PlainTextContent",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "DocumentTagAssociations": [
+      {
+        "parent": "Documents",
+        "path": "TagAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "DocumentTicketAssociations": [
+      {
+        "parent": "Documents",
+        "path": "TicketAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "DocumentToArticleAssociations": [
+      {
+        "parent": "Documents",
+        "path": "ArticleAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "DocumentToDocumentAssociations": [
+      {
+        "parent": "Documents",
+        "path": "DocumentAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "Documents": [
+      {
+        "parent": "DocumentCategories",
+        "path": "Documents",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ExpenseItemAttachments": [
+      {
+        "parent": "ExpenseItems",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ExpenseItems": [
+      {
+        "parent": "Expenses",
+        "path": "Items",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ExpenseReportAttachments": [
+      {
+        "parent": "ExpenseReports",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "Holidays": [
+      {
+        "parent": "HolidaySets",
+        "path": "Holidays",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "InventoryItemSerialNumbers": [
+      {
+        "parent": "InventoryItems",
+        "path": "SerialNumbers",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "InventoryStockedItems": [
+      {
+        "parent": "InventoryProducts",
+        "path": "StockedItems",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "InventoryStockedItemsAdd": [
+      {
+        "parent": "InventoryProducts",
+        "path": "StockedItemsAdd",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "InventoryStockedItemsRemove": [
+      {
+        "parent": "InventoryProducts",
+        "path": "StockedItemsRemove",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "InventoryStockedItemsTransfer": [
+      {
+        "parent": "InventoryProducts",
+        "path": "StockedItemsTransfer",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "KnowledgeBaseArticles": [
+      {
+        "parent": "KnowledgeBaseCategories",
+        "path": "KnowledgeBaseArticles",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "OpportunityAttachments": [
+      {
+        "parent": "Opportunities",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "Phases": [
+      {
+        "parent": "Projects",
+        "path": "Phases",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ProductNotes": [
+      {
+        "parent": "Products",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ProductTiers": [
+      {
+        "parent": "Products",
+        "path": "Tiers",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ProductVendors": [
+      {
+        "parent": "Products",
+        "path": "Vendors",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ProjectAttachments": [
+      {
+        "parent": "Projects",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ProjectCharges": [
+      {
+        "parent": "Projects",
+        "path": "Charges",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ProjectNoteAttachments": [
+      {
+        "parent": "ProjectNotes",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ProjectNotes": [
+      {
+        "parent": "Projects",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "PurchaseOrderItemReceiving": [
+      {
+        "parent": "PurchaseOrderItems",
+        "path": "Receiving",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "PurchaseOrderItems": [
+      {
+        "parent": "PurchaseOrders",
+        "path": "Items",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "QuoteItems": [
+      {
+        "parent": "Quotes",
+        "path": "Items",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ResourceAttachments": [
+      {
+        "parent": "Resources",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ResourceDailyAvailabilities": [
+      {
+        "parent": "Resources",
+        "path": "DailyAvailabilities",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "ResourceRoleDepartments": [
+      {
+        "parent": "Resources",
+        "path": "RoleDepartments",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ResourceRoleQueues": [
+      {
+        "parent": "Resources",
+        "path": "RoleQueues",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ResourceServiceDeskRoles": [
+      {
+        "parent": "Resources",
+        "path": "ServiceDeskRoles",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "ResourceSkills": [
+      {
+        "parent": "Resources",
+        "path": "Skills",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "ResourceTimeOffAdditional": [
+      {
+        "parent": "Resources",
+        "path": "TimeOffAdditional",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "SalesOrderAttachments": [
+      {
+        "parent": "SalesOrders",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "SalesOrders": [
+      {
+        "parent": "Opportunities",
+        "path": "SalesOrders",
+        "methods": [
+          "PATCH"
+        ]
+      }
+    ],
+    "ServiceBundleServices": [
+      {
+        "parent": "ServiceBundles",
+        "path": "Services",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ServiceCallTaskResources": [
+      {
+        "parent": "ServiceCallTasks",
+        "path": "Resources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ServiceCallTasks": [
+      {
+        "parent": "ServiceCalls",
+        "path": "Tasks",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ServiceCallTicketResources": [
+      {
+        "parent": "ServiceCallTickets",
+        "path": "Resources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "ServiceCallTickets": [
+      {
+        "parent": "ServiceCalls",
+        "path": "Tickets",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TagAliases": [
+      {
+        "parent": "Tags",
+        "path": "Aliases",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TaskAttachments": [
+      {
+        "parent": "Tasks",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TaskNoteAttachments": [
+      {
+        "parent": "TaskNotes",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TaskNotes": [
+      {
+        "parent": "Tasks",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TaskPredecessors": [
+      {
+        "parent": "Tasks",
+        "path": "Predecessors",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TaskSecondaryResources": [
+      {
+        "parent": "Tasks",
+        "path": "SecondaryResources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "Tasks": [
+      {
+        "parent": "Projects",
+        "path": "Tasks",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TicketAdditionalConfigurationItems": [
+      {
+        "parent": "Tickets",
+        "path": "AdditionalConfigurationItems",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketAdditionalContacts": [
+      {
+        "parent": "Tickets",
+        "path": "AdditionalContacts",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketAttachments": [
+      {
+        "parent": "Tickets",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketChangeRequestApprovals": [
+      {
+        "parent": "Tickets",
+        "path": "ChangeRequestApprovals",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketCharges": [
+      {
+        "parent": "Tickets",
+        "path": "Charges",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TicketChecklistItems": [
+      {
+        "parent": "Tickets",
+        "path": "ChecklistItems",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TicketChecklistLibraries": [
+      {
+        "parent": "Tickets",
+        "path": "ChecklistLibraries",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketNoteAttachments": [
+      {
+        "parent": "TicketNotes",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketNoteWebhookExcludedResources": [
+      {
+        "parent": "TicketNoteWebhooks",
+        "path": "ExcludedResources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketNoteWebhookFields": [
+      {
+        "parent": "TicketNoteWebhooks",
+        "path": "Fields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TicketNotes": [
+      {
+        "parent": "Tickets",
+        "path": "Notes",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TicketRmaCredits": [
+      {
+        "parent": "Tickets",
+        "path": "RmaCredits",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TicketSecondaryResources": [
+      {
+        "parent": "Tickets",
+        "path": "SecondaryResources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketTagAssociations": [
+      {
+        "parent": "Tickets",
+        "path": "TagAssociations",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketWebhookExcludedResources": [
+      {
+        "parent": "TicketWebhooks",
+        "path": "ExcludedResources",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TicketWebhookFields": [
+      {
+        "parent": "TicketWebhooks",
+        "path": "Fields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TicketWebhookUdfFields": [
+      {
+        "parent": "TicketWebhooks",
+        "path": "UdfFields",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TimeEntryAttachments": [
+      {
+        "parent": "TimeEntries",
+        "path": "Attachments",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "TimeOffRequests": [
+      {
+        "parent": "Resources",
+        "path": "TimeOffRequests",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ],
+    "TimeOffRequestsReject": [
+      {
+        "parent": "TimeOffRequests",
+        "path": "Reject",
+        "methods": [
+          "POST"
+        ]
+      }
+    ],
+    "UserDefinedFieldListItems": [
+      {
+        "parent": "UserDefinedFields",
+        "path": "ListItems",
+        "methods": [
+          "PATCH",
+          "POST"
+        ]
+      }
+    ]
+  }
+}

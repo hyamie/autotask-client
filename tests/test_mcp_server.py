@@ -87,12 +87,27 @@ class TestAutotaskCreate:
         assert data["id"] == 99
 
     @pytest.mark.asyncio
-    async def test_create_unknown_entity_returns_error(self):
+    async def test_create_unmodeled_entity_uses_the_generic_path(self, mock_manager):
         from autotask.mcp_server import autotask_create
 
-        result = await autotask_create("UnknownEntity", {"name": "Test"})
-        data = json.loads(result)
-        assert "error" in data
+        mock_manager.create_raw.return_value = {"id": 5, "title": "Opp"}
+        result = await autotask_create("Opportunities", {"title": "Opp"})
+        assert json.loads(result) == {"id": 5, "title": "Opp"}
+        mock_manager.create_raw.assert_awaited_once_with(
+            "Opportunities", {"title": "Opp"}, parent_id=None, parent_entity=None
+        )
+
+    @pytest.mark.asyncio
+    async def test_create_route_error_is_reported(self, mock_manager):
+        from autotask.entity_paths import WriteRouteError
+        from autotask.mcp_server import autotask_create
+
+        mock_manager.create_raw.side_effect = WriteRouteError(
+            "TicketChecklistItems is written under its parent (Tickets): pass parent_id"
+        )
+        data = json.loads(await autotask_create("TicketChecklistItems", {"itemName": "x"}))
+        assert "pass parent_id" in data["error"]
+
 
 
 class TestAutotaskUpdate:
@@ -104,6 +119,18 @@ class TestAutotaskUpdate:
         result = await autotask_update("Tickets", 42, {"status": 5})
         data = json.loads(result)
         assert data["status"] == 5
+
+    @pytest.mark.asyncio
+    async def test_update_unmodeled_entity_uses_the_generic_path(self, mock_manager):
+        from autotask.mcp_server import autotask_update
+
+        mock_manager.update_raw.return_value = {"id": 42, "status": 2}
+        result = await autotask_update("Opportunities", 42, {"status": 2})
+        assert json.loads(result) == {"id": 42, "status": 2}
+        mock_manager.update_raw.assert_awaited_once_with(
+            "Opportunities", 42, {"status": 2}, parent_id=None, parent_entity=None
+        )
+
 
 
 class TestAutotaskDelete:

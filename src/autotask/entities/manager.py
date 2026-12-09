@@ -9,7 +9,8 @@ from __future__ import annotations
 from typing import Any
 
 from autotask.client import AutotaskClient
-from autotask.exceptions import AutotaskNotFoundError
+from autotask.entity_paths import WriteRouteError, write_path
+from autotask.exceptions import AutotaskError, AutotaskNotFoundError
 from autotask.models.base import AutotaskModel, get_model_class
 from autotask.query import Q
 
@@ -30,6 +31,7 @@ class EntityManager:
 
     def __init__(self, client: AutotaskClient) -> None:
         self._client = client
+        self._capabilities: dict[str, dict[str, Any]] = {}
 
     async def get(
         self,
@@ -95,13 +97,11 @@ class EntityManager:
     ) -> AutotaskModel:
         """Create an entity. Returns the created entity."""
         cls = type(entity)
-        parent_id = parent_id or self._extract_parent_id(entity)
-        if cls._parent_entity and parent_id is None:
-            raise ValueError(
-                f"{cls.__name__} is a child of {cls._parent_entity}; "
-                f"set {cls._parent_id_field or 'parent_id'} or pass parent_id"
-            )
-        path = self._entity_path(cls, parent_id)
+        # A model with no parent is written at its own path, whatever parent_id says.
+        parent_id = (parent_id or self._extract_parent_id(entity)) if cls._parent_entity else None
+        path = write_path(
+            cls._entity_type, "POST", parent_id=parent_id, parent_entity=cls._parent_entity
+        )
         result = await self._client.post(path, json=entity.for_create())
         item = result.get("item")
         item_id = result.get("itemId")
@@ -118,16 +118,79 @@ class EntityManager:
     ) -> AutotaskModel:
         """Update an entity via PATCH (partial update, safe)."""
         cls = type(entity)
-        parent_id = parent_id or self._extract_parent_id(entity)
-        if cls._parent_entity and parent_id is None:
-            raise ValueError(
-                f"{cls.__name__} is a child of {cls._parent_entity}; "
-                f"set {cls._parent_id_field or 'parent_id'} or pass parent_id"
-            )
-        path = self._entity_path(cls, parent_id)
+        # A model with no parent is written at its own path, whatever parent_id says.
+        parent_id = (parent_id or self._extract_parent_id(entity)) if cls._parent_entity else None
+        path = write_path(
+            cls._entity_type, "PATCH", parent_id=parent_id, parent_entity=cls._parent_entity
+        )
         result = await self._client.patch(path, json=entity.for_update())
         item = result.get("item", result)
         return cls.model_validate(item)
+
+    async def create_raw(
+        self,
+        entity_type: str,
+        fields: dict[str, Any],
+        *,
+        parent_id: int | None = None,
+        parent_entity: str | None = None,
+    ) -> dict[str, Any]:
+        """Create an entity that has no model: its REST spec must offer the route and Autotask
+        must allow the create (entityInformation canCreate). Returns the created record."""
+        path = write_path(entity_type, "POST", parent_id=parent_id, parent_entity=parent_entity)
+        await self._require_capability(entity_type, "canCreate")
+        body = {k: v for k, v in fields.items() if k != "id"}
+        result = await self._client.post(path, json=body)
+        item = result.get("item")
+        if item is not None:
+            return dict(item)
+        item_id = result.get("itemId")
+        if item_id is None:
+            raise AutotaskError(f"{entity_type} create returned no item or itemId: {result}")
+        return await self._read_back(entity_type, int(item_id))
+
+    async def update_raw(
+        self,
+        entity_type: str,
+        entity_id: int,
+        fields: dict[str, Any],
+        *,
+        parent_id: int | None = None,
+        parent_entity: str | None = None,
+    ) -> dict[str, Any]:
+        """PATCH an entity that has no model (only the named fields change): its REST spec must
+        offer the route and Autotask must allow the update (entityInformation canUpdate).
+        Returns the record as Autotask holds it after the write."""
+        path = write_path(entity_type, "PATCH", parent_id=parent_id, parent_entity=parent_entity)
+        await self._require_capability(entity_type, "canUpdate")
+        await self._client.patch(path, json={**fields, "id": entity_id})
+        return await self._read_back(entity_type, entity_id)
+
+    async def _require_capability(self, entity_type: str, capability: str) -> None:
+        """Autotask's own canCreate/canUpdate flag, read once per entity per process."""
+        if entity_type not in self._capabilities:
+            info = (await self.entity_info(entity_type)).get("info")
+            if not isinstance(info, dict):
+                raise AutotaskError(f"{entity_type}: entityInformation returned no info")
+            self._capabilities[entity_type] = info
+        info = self._capabilities[entity_type]
+        if capability not in info:
+            raise AutotaskError(f"{entity_type}: entityInformation has no {capability}")
+        if info[capability] is not True:
+            raise WriteRouteError(f"Autotask does not allow {capability} on {entity_type}")
+
+    async def _read_back(self, entity_type: str, entity_id: int) -> dict[str, Any]:
+        """The record after a write. The write already succeeded, so a failed read is reported
+        beside the id, never raised as if the write had failed."""
+        try:
+            rows = await self._client.query_all(
+                entity_type, [{"field": "id", "op": "eq", "value": entity_id}]
+            )
+        except AutotaskError as e:
+            return {"id": entity_id, "read_back_error": str(e)}
+        if not rows:
+            return {"id": entity_id, "read_back_error": f"{entity_type} {entity_id} not found"}
+        return dict(rows[0])
 
     async def delete(
         self,

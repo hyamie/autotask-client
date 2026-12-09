@@ -180,10 +180,14 @@ class TestCreate:
         assert call_path == "Projects/100/Notes"
 
     @pytest.mark.asyncio
-    async def test_child_entity_missing_parent_id_raises(self, manager):
+    async def test_child_entity_missing_parent_id_raises(self, manager, mock_client):
+        from autotask.entity_paths import WriteRouteError
+
         note = ProjectNote(title="Note", noteType=5, publish=1)
-        with pytest.raises(ValueError, match="child of Projects"):
+        with pytest.raises(WriteRouteError, match=r"under its parent \(Projects\): pass parent_id"):
             await manager.create(note)
+        mock_client.post.assert_not_called()
+
 
 
 class TestUpdate:
@@ -345,3 +349,74 @@ class TestIncludeFields:
         mock_client.query_all.return_value = []
         with pytest.raises(AutotaskNotFoundError):
             await manager.get("Contracts", 7, fields=["endDate"])
+
+class TestRawWrites:
+    """Writes for entities without a model: Autotask's capability flag, then the spec's route."""
+
+    @pytest.mark.asyncio
+    async def test_create_raw_top_level(self, manager, mock_client):
+        mock_client.get.return_value = {"info": {"canCreate": True}}
+        mock_client.post.return_value = {"itemId": 7}
+        mock_client.query_all.return_value = [{"id": 7, "title": "New opp"}]
+        result = await manager.create_raw("Opportunities", {"id": 1, "title": "New opp"})
+        assert result == {"id": 7, "title": "New opp"}
+        mock_client.get.assert_called_once_with("Opportunities/entityInformation")
+        mock_client.post.assert_called_once_with("Opportunities", json={"title": "New opp"})
+
+    @pytest.mark.asyncio
+    async def test_create_raw_child(self, manager, mock_client):
+        mock_client.get.return_value = {"info": {"canCreate": True}}
+        mock_client.post.return_value = {"item": {"id": 3, "itemName": "Order equipment"}}
+        result = await manager.create_raw(
+            "TicketChecklistItems", {"itemName": "Order equipment"}, parent_id=55
+        )
+        assert result["id"] == 3
+        mock_client.post.assert_called_once_with(
+            "Tickets/55/ChecklistItems", json={"itemName": "Order equipment"}
+        )
+
+    @pytest.mark.asyncio
+    async def test_create_raw_refused_when_autotask_disallows(self, manager, mock_client):
+        from autotask.entity_paths import WriteRouteError
+
+        mock_client.get.return_value = {"info": {"canCreate": False}}
+        with pytest.raises(WriteRouteError, match="does not allow canCreate"):
+            await manager.create_raw("Opportunities", {"title": "x"})
+        mock_client.post.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_update_raw_patches_named_fields(self, manager, mock_client):
+        mock_client.get.return_value = {"info": {"canUpdate": True}}
+        mock_client.patch.return_value = {"itemId": 42}
+        mock_client.query_all.return_value = [{"id": 42, "status": 2}]
+        result = await manager.update_raw("Opportunities", 42, {"status": 2})
+        assert result == {"id": 42, "status": 2}
+        mock_client.patch.assert_called_once_with("Opportunities", json={"status": 2, "id": 42})
+
+    @pytest.mark.asyncio
+    async def test_failed_read_back_is_not_a_failed_write(self, manager, mock_client):
+        from autotask.exceptions import AutotaskError
+
+        mock_client.get.return_value = {"info": {"canUpdate": True}}
+        mock_client.patch.return_value = {"itemId": 42}
+        mock_client.query_all.side_effect = AutotaskError("query refused")
+        result = await manager.update_raw("Opportunities", 42, {"status": 2})
+        assert result == {"id": 42, "read_back_error": "query refused"}
+
+    @pytest.mark.asyncio
+    async def test_typed_task_writes_under_its_project(self, manager, mock_client):
+        from autotask.models import Task
+
+        mock_client.post.return_value = {"item": {"id": 9, "projectID": 3, "title": "T"}}
+        await manager.create(Task(projectID=3, title="T"))
+        mock_client.post.assert_called_once_with(
+            "Projects/3/Tasks", json={"projectID": 3, "title": "T"}
+        )
+
+    @pytest.mark.asyncio
+    async def test_typed_model_without_parent_ignores_parent_id(self, manager, mock_client):
+        mock_client.post.return_value = {"item": {"id": 1, "title": "T"}}
+        await manager.create(Ticket(title="T", status=1, companyID=2), parent_id=77)
+        mock_client.post.assert_called_once_with(
+            "Tickets", json={"title": "T", "status": 1, "companyID": 2}
+        )

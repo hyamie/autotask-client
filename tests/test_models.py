@@ -60,15 +60,11 @@ class TestForUpdate:
 
 class TestExtraFields:
     def test_preserved_on_read(self):
-        ticket = Ticket.model_validate(
-            {"id": 1, "title": "Test", "unknownField": "value"}
-        )
+        ticket = Ticket.model_validate({"id": 1, "title": "Test", "unknownField": "value"})
         assert ticket.unknownField == "value"  # type: ignore[attr-defined]
 
     def test_round_trip(self):
-        ticket = Ticket.model_validate(
-            {"id": 1, "title": "Test", "customApiField": 42}
-        )
+        ticket = Ticket.model_validate({"id": 1, "title": "Test", "customApiField": 42})
         data = ticket.for_update()
         assert data["customApiField"] == 42
 
@@ -94,9 +90,11 @@ class TestModelRegistry:
 
 class TestChildEntityMetadata:
     def test_task(self):
+        # Written at Projects/{projectID}/Tasks: the REST spec has no top-level Tasks write.
         assert Task._entity_type == "Tasks"
-        assert Task._parent_entity is None
-        assert Task._parent_id_field is None
+        assert Task._parent_entity == "Projects"
+        assert Task._parent_id_field == "projectID"
+        assert Task._child_path == "Tasks"
 
     def test_project_note(self):
         assert ProjectNote._entity_type == "ProjectNotes"
