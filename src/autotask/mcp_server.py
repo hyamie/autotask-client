@@ -49,7 +49,7 @@ _MAX_QUERY_LIMIT = 500
 mcp = FastMCP(
     name="autotask",
     instructions=_SERVER_INSTRUCTIONS,
-    version="0.3.3",
+    version="0.4.0",
 )
 
 
@@ -179,21 +179,30 @@ async def autotask_create(
     entity: str,
     fields: dict[str, Any],
     parent_id: int | None = None,
+    parent_entity: str | None = None,
 ) -> str:
-    """Create an Autotask entity.
+    """Create an Autotask entity: any entity Autotask allows creating, not only modeled ones.
+
+    The write path comes from Autotask's REST spec: a child entity (TicketChecklistItems,
+    QuoteItems, TicketCharges, Tasks...) needs parent_id, and parent_entity when it has more
+    than one parent. Autotask itself validates the fields.
 
     Args:
-        entity: Entity type name (e.g., Tickets, Companies).
+        entity: Entity type name (e.g., Tickets, Opportunities, TicketChecklistItems).
         fields: Dict of field values for the new entity.
         parent_id: Parent entity ID for child entities.
+        parent_entity: Parent entity name, only when the child has more than one parent.
     """
     if err := _validate_entity(entity):
         return err
     model_class = get_model_class(entity)
-    if model_class is None:
-        return _error(f"No model registered for entity: {entity}. Use a known entity type.")
     em = await _get_manager()
     try:
+        if model_class is None:
+            raw = await em.create_raw(
+                entity, fields, parent_id=parent_id, parent_entity=parent_entity
+            )
+            return json.dumps(_serialize(raw), indent=2, default=str)
         instance = model_class.model_validate(fields)
         result = await em.create(instance, parent_id=parent_id)
         return json.dumps(_serialize(result), indent=2, default=str)
@@ -209,22 +218,29 @@ async def autotask_update(
     id: int,
     fields: dict[str, Any],
     parent_id: int | None = None,
+    parent_entity: str | None = None,
 ) -> str:
-    """Update an Autotask entity (PATCH — only specified fields change).
+    """Update an Autotask entity (PATCH: only specified fields change), for any entity Autotask
+    allows updating, not only modeled ones. A child entity needs parent_id (and parent_entity
+    when it has more than one parent); the path comes from Autotask's REST spec.
 
     Args:
-        entity: Entity type name (e.g., Tickets, Companies).
+        entity: Entity type name (e.g., Tickets, Opportunities).
         id: The entity ID to update.
         fields: Dict of fields to update (unspecified fields are untouched).
         parent_id: Parent entity ID for child entities.
+        parent_entity: Parent entity name, only when the child has more than one parent.
     """
     if err := _validate_entity(entity):
         return err
     model_class = get_model_class(entity)
-    if model_class is None:
-        return _error(f"No model registered for entity: {entity}. Use a known entity type.")
     em = await _get_manager()
     try:
+        if model_class is None:
+            raw = await em.update_raw(
+                entity, id, fields, parent_id=parent_id, parent_entity=parent_entity
+            )
+            return json.dumps(_serialize(raw), indent=2, default=str)
         fields["id"] = id
         instance = model_class.model_validate(fields)
         result = await em.update(instance, parent_id=parent_id)

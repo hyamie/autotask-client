@@ -15,6 +15,7 @@ Python client library for the Autotask REST API.
 
 - `client.py` — Core HTTP client (auth, zone discovery, rate limiting, pagination)
 - `models/` — Pydantic entity models (hand-crafted daily-drivers + generic)
+- `entity_paths.py` + `entity_paths.json` — every write route from Autotask's public REST spec (regenerate with `scripts/gen_entity_paths.py`); all writes take their URL from it
 - `entities/` — Entity-specific logic (queries, convenience methods)
 - `cli.py` — Click CLI (thin wrapper over library)
 - `config.py` — Configuration management (env vars, 1Password)
