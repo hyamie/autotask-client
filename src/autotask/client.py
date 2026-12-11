@@ -290,24 +290,20 @@ class AutotaskClient:
             raise RuntimeError("Client not initialized. Use 'async with' or call connect().")
 
         url = f"{self.base_url}/{path.lstrip('/')}"
-        is_usage_read = (
-            method == "GET" and urlparse(path).path.strip("/").casefold() == "thresholdinformation"
-        )
         is_write = method in ("PATCH", "PUT", "DELETE") or (
             method == "POST" and not urlparse(url).path.endswith(("/query", "/query/count"))
         )
         reading = None
         for delay in (1, 2, None):
-            if not is_usage_read:
-                await self._rate_limiter.refresh(self._read_threshold_information)
+            await self._rate_limiter.refresh(self._read_threshold_information)
             try:
-                resp = await self._send(method, url, params, json, use_budget=not is_usage_read)
+                resp = await self._send(method, url, params, json)
             except httpx.TransportError as exc:
                 if is_write and (error := _write_transport_error(method, path, exc)) is not None:
                     raise error from exc
                 raise
 
-            if resp.status_code != 429 or is_usage_read:
+            if resp.status_code != 429:
                 break
             reading = await self._rate_limiter.refresh(self._read_threshold_information, force=True)
             if delay is None or reading is None or reading.count >= reading.threshold:

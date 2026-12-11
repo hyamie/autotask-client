@@ -3,7 +3,6 @@
 import json
 from unittest.mock import AsyncMock, call
 
-import httpx
 import pytest
 from fastmcp import Client
 
@@ -211,7 +210,7 @@ async def test_uncertain_write_stops_the_batch_immediately(backend, mixed):
 
 @pytest.mark.parametrize("tool", ["create", "batch"])
 async def test_create_transport_error_is_uncertain(backend, tool):
-    backend.post.side_effect = httpx.RemoteProtocolError("Connection dropped")
+    backend.post.side_effect = AutotaskWriteUncertainError("The write may have landed")
     if tool == "batch":
         response = await mcp_server.autotask_batch(
             [_TICKET, {**_UPDATE, "id": "$t1"}, {**_TICKET, "ref": "t2"}]

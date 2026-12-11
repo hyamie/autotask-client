@@ -6,15 +6,14 @@ for the ~200 entity types without hand-crafted models.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from copy import deepcopy
 from dataclasses import dataclass
 from time import monotonic
 from typing import Any
 
-import httpx
-
-from autotask.client import AutotaskClient, _write_transport_error
+from autotask.client import AutotaskClient
 from autotask.entity_paths import WriteRouteError, child_routes, write_path
 from autotask.exceptions import (
     AutotaskError,
@@ -80,6 +79,11 @@ class EntityManager:
         self._capabilities: dict[str, dict[str, Any]] = {}
         self._name_cache: dict[str, dict[int, tuple[float, str | None]]] = {}
 
+    @property
+    def client(self) -> AutotaskClient:
+        """The client this manager sends its requests through."""
+        return self._client
+
     async def get(
         self,
         entity_type: type[AutotaskModel] | str,
@@ -97,6 +101,8 @@ class EntityManager:
         """
         if entity_id is None:
             raise ValueError("entity_id is required for get()")
+        if expand:
+            await self._client.admit_bulk()
         path = self._entity_path(entity_type)
         model_class = self._resolve_model(entity_type)
         catalog = None
@@ -144,6 +150,8 @@ class EntityManager:
 
         Return dicts when projecting fields or requesting labels or reference names.
         """
+        if expand:
+            await self._client.admit_bulk()
         path = self._entity_path(entity_type)
         model_class = self._resolve_model(entity_type)
         combined_filters: list[dict[str, Any]] = []
@@ -233,14 +241,22 @@ class EntityManager:
         if labels:
             for row, result in zip(rows, enriched, strict=True):
                 result.update(catalog.inline_labels(row))
-        for entity, (name_fields, source_fields) in expansions.items():
+
+        async def names_for(
+            entity: str, name_fields: tuple[str, ...], source_fields: list[str]
+        ) -> dict[int, str | None]:
             ids = dict.fromkeys(
                 value
                 for row in rows
                 for field in source_fields
                 if (value := row.get(field)) is not None
             )
-            names = await self._reference_names(entity, name_fields, list(ids))
+            return await self._reference_names(entity, name_fields, list(ids))
+
+        found = await asyncio.gather(
+            *(names_for(entity, *fields) for entity, fields in expansions.items())
+        )
+        for names, (_, source_fields) in zip(found, expansions.values(), strict=True):
             for row, result in zip(rows, enriched, strict=True):
                 for field in source_fields:
                     if (value := row.get(field)) is not None:
@@ -476,15 +492,9 @@ class EntityManager:
             path = write_path(
                 write.entity, "PATCH", parent_id=parent_id, parent_entity=write.parent_entity
             )
-        try:
-            if write.entity_id is None:
-                return await self._client.post(path, json=write.body)
-            return await self._client.patch(path, json=write.body)
-        except httpx.TransportError as exc:
-            method = "POST" if write.entity_id is None else "PATCH"
-            if (error := _write_transport_error(method, path, exc)) is not None:
-                raise error from exc
-            raise
+        if write.entity_id is None:
+            return await self._client.post(path, json=write.body)
+        return await self._client.patch(path, json=write.body)
 
     async def write_and_read(self, write: PreparedWrite) -> dict[str, Any]:
         """Send the prepared write and fetch the persisted record by ID."""

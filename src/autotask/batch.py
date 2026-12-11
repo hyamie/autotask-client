@@ -185,8 +185,10 @@ def parse_updates(entity: str, updates: object, parent_entity: str | None) -> li
             raise BatchValidationError(f"id {entity_id} appears twice")
         seen.add(entity_id)
         parent_id = item.get("parent_id")
-        if parent_id is not None and (not isinstance(parent_id, int) or isinstance(parent_id, bool)):
-            raise BatchValidationError(f"update {number} (id {entity_id}) needs an integer parent_id")
+        if parent_id is not None and not positive_id(parent_id):
+            raise BatchValidationError(
+                f"update {number} (id {entity_id}) needs a positive integer parent_id"
+            )
         try:
             fields = _fields(item.get("fields"))
         except BatchValidationError as e:
@@ -206,6 +208,7 @@ def failure_text(error: Exception) -> str:
 async def run_batch(
     manager: EntityManager, operations: list[WriteOperation]
 ) -> list[dict[str, Any]]:
+    await manager.client.admit_bulk()
     prepared: list[PreparedWrite] = []
     for number, operation in enumerate(operations, start=1):
         try:

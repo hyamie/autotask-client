@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import re
@@ -93,5 +94,8 @@ async def download_attachment(
     response = await client.get(path)
     for item in response.get("items") or []:
         if item.get("id") == attachment_id:
-            return _save_attachment(item, route.parent, parent_id, attachment_id)
+            # Decoding and writing megabytes must not hold up the other calls in flight.
+            return await asyncio.to_thread(
+                _save_attachment, item, route.parent, parent_id, attachment_id
+            )
     raise AutotaskNotFoundError(f"Not found: {path}")

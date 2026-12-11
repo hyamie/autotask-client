@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
-import os
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -16,6 +14,10 @@ import httpx
 from autotask.exceptions import AutotaskBudgetError
 
 logger = logging.getLogger(__name__)
+
+_REFRESH_SECONDS = 60
+_BULK_PERCENT = 80
+_STOP_PERCENT = 90
 
 
 @dataclass(frozen=True)
@@ -63,14 +65,6 @@ class RateLimiter:
     """Refresh account usage and reserve capacity for local requests."""
 
     def __init__(self) -> None:
-        self._refresh_seconds = float(os.getenv("AUTOTASK_BUDGET_REFRESH_SECONDS", "60"))
-        self._bulk_percent = float(os.getenv("AUTOTASK_BUDGET_BULK_PERCENT", "80"))
-        self._stop_percent = float(os.getenv("AUTOTASK_BUDGET_STOP_PERCENT", "90"))
-        if not math.isfinite(self._refresh_seconds) or self._refresh_seconds <= 0:
-            raise ValueError("AUTOTASK_BUDGET_REFRESH_SECONDS must be positive and finite")
-        if not 0 <= self._bulk_percent <= self._stop_percent < 100:
-            raise ValueError("Budget percentages must satisfy 0 <= bulk <= stop < 100")
-
         self._refresh_lock = asyncio.Lock()
         self._last_attempt: float | None = None
         self._last_result: ThresholdReading | None = None
@@ -91,7 +85,7 @@ class RateLimiter:
             else:
                 due = (
                     self._last_attempt is None
-                    or monotonic() - self._last_attempt >= self._refresh_seconds
+                    or monotonic() - self._last_attempt >= _REFRESH_SECONDS
                 )
             if due:
                 # Requests in flight or sent during the refresh may be absent from its count.
@@ -119,11 +113,11 @@ class RateLimiter:
             return
         count = self._reading.count + self._requests_started - self._requests_at_reading
         percentage = count / self._reading.threshold * 100
-        limit = self._bulk_percent if bulk else self._stop_percent
+        limit = _BULK_PERCENT if bulk else _STOP_PERCENT
         if percentage >= limit:
             raise AutotaskBudgetError(
                 f"Autotask request budget at {count}/{self._reading.threshold} ({percentage:g}%). "
-                f"{'Bulk requests' if bulk else 'Requests'} are paused at {limit:g}% usage."
+                f"{'Bulk requests' if bulk else 'Requests'} are paused at {limit}% usage."
             )
 
     @contextmanager

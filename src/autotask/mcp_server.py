@@ -164,8 +164,6 @@ async def autotask_query(
     try:
         target = _resolve_entity(entity)
         q_filters = _parse_filters(filters)
-        if expand:
-            await em._client.admit_bulk()
         results = await em.query(
             target,
             *q_filters,
@@ -178,7 +176,7 @@ async def autotask_query(
         )
         return json.dumps(_serialize(results), default=str)
     except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+        return _error(failure_text(e))
 
 
 @mcp.tool
@@ -211,8 +209,6 @@ async def autotask_get(
     em = await _get_manager()
     try:
         target = _resolve_entity(entity)
-        if expand:
-            await em._client.admit_bulk()
         result = await em.get(
             target,
             id,
@@ -224,7 +220,7 @@ async def autotask_get(
         )
         return json.dumps(_serialize(result), default=str)
     except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+        return _error(failure_text(e))
 
 
 @mcp.tool
@@ -236,7 +232,7 @@ async def autotask_usage() -> str:
     """
     try:
         em = await _get_manager()
-        return json.dumps(await em._client.usage())
+        return json.dumps(await em.client.usage())
     except Exception as e:
         return _error(failure_text(e))
 
@@ -259,7 +255,7 @@ async def autotask_attachment_download(
     try:
         route = attachment_route(parent_entity)
         em = await _get_manager()
-        result = await download_attachment(em._client, route, parent_id, attachment_id)
+        result = await download_attachment(em.client, route, parent_id, attachment_id)
         return json.dumps(result)
     except OSError:
         return _error("Could not save the attachment to the local cache")
@@ -370,9 +366,7 @@ async def autotask_update_many(
         return err
     try:
         operations = parse_updates(entity, updates, parent_entity)
-        em = await _get_manager()
-        await em._client.admit_bulk()
-        results = await run_batch(em, operations)
+        results = await run_batch(await _get_manager(), operations)
     except (BatchValidationError, AutotaskError) as e:
         return _error(str(e))
     updated = sum(1 for r in results if r["ok"])
@@ -412,9 +406,7 @@ async def autotask_batch(operations: list[dict[str, Any]]) -> str:
     """
     try:
         parsed = parse_operations(operations)
-        em = await _get_manager()
-        await em._client.admit_bulk()
-        results = await run_batch(em, parsed)
+        results = await run_batch(await _get_manager(), parsed)
     except (BatchValidationError, AutotaskError) as e:
         return _error(str(e))
     for operation, result in zip(parsed, results, strict=True):
@@ -455,7 +447,7 @@ async def autotask_delete(
         await em.delete(target, id, parent_id=parent_id)
         return json.dumps({"status": "deleted", "entity": entity, "id": id})
     except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+        return _error(failure_text(e))
 
 
 @mcp.tool
@@ -473,7 +465,7 @@ async def autotask_entity_info(entity: str) -> str:
         result = await em.entity_info(target)
         return json.dumps(result, indent=2, default=str)
     except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+        return _error(failure_text(e))
 
 
 @mcp.tool
@@ -491,7 +483,7 @@ async def autotask_field_info(entity: str) -> str:
         result = await em.field_info(target)
         return json.dumps(result, indent=2, default=str)
     except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+        return _error(failure_text(e))
 
 
 @mcp.tool
@@ -510,7 +502,7 @@ async def autotask_resolve_picklist(entity: str, field: str) -> str:
         result = await em.resolve_picklist(target, field)
         return json.dumps(result, indent=2, default=str)
     except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+        return _error(failure_text(e))
 
 
 @mcp.tool
@@ -521,7 +513,7 @@ async def autotask_whoami() -> str:
         result = await em.whoami()
         return json.dumps(_serialize(result), indent=2, default=str)
     except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+        return _error(failure_text(e))
 
 
 def main() -> None:

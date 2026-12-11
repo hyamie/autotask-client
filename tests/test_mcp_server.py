@@ -15,7 +15,7 @@ from autotask.models import Resource, Ticket
 @pytest.fixture
 def mock_manager():
     manager = AsyncMock(spec=EntityManager)
-    client = AsyncMock()
+    client = manager.client = AsyncMock()
     fields = {
         "Opportunities": ["title", "status", "lossReason"],
         "Tasks": ["title", "estimatedHours", "projectID"],
@@ -149,10 +149,6 @@ class TestAutotaskUpdate:
 
 
 class TestAutotaskUpdateMany:
-    @pytest.fixture(autouse=True)
-    def stub_bulk_budget(self, mock_manager):
-        mock_manager._client = AsyncMock()
-
     @pytest.mark.asyncio
     async def test_updates_each_record_and_reports_the_fields_now_held(self, mock_manager):
         from autotask.mcp_server import autotask_update_many

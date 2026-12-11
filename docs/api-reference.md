@@ -31,12 +31,6 @@ Quick reference for Claude Code when working with the Autotask API.
 - A query page contains at most **500 records**. Attachments have a 6–7 MB file limit and a
   10 MB limit per 5-minute window.
 
-| Environment variable | Default | Controls |
-|----------------------|---------|----------|
-| `AUTOTASK_BUDGET_REFRESH_SECONDS` | 60 | Interval between regular ThresholdInformation requests |
-| `AUTOTASK_BUDGET_BULK_PERCENT` | 80 | Usage percentage that blocks bulk operations |
-| `AUTOTASK_BUDGET_STOP_PERCENT` | 90 | Usage percentage that blocks all budgeted requests |
-
 ## Query Syntax
 
 POST to `/{Entity}/query` with JSON body:
