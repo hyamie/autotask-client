@@ -333,10 +333,16 @@ async def test_modeled_mcp_update_sends_explicit_null(
         httpx_mock.add_response(
             method="PATCH", url=f"{client.base_url}/Tickets", json={"itemId": 5}
         )
+        httpx_mock.add_response(
+            method="POST",
+            url=f"{client.base_url}/Tickets/query",
+            match_json={"filter": [{"field": "id", "op": "eq", "value": 5}]},
+            json={"items": [{"id": 5, "contactID": None}]},
+        )
         with patch("autotask.mcp_server._get_manager", return_value=EntityManager(client)):
             result = await autotask_update("Tickets", 5, {"CONTACTID": None})
 
-    assert "error" not in json.loads(result)
+    assert json.loads(result) == {"id": 5, "contactID": None}
     request = httpx_mock.get_request(method="PATCH")
     assert request is not None
     assert json.loads(request.content) == {"id": 5, "contactID": None}

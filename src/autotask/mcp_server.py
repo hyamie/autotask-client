@@ -11,18 +11,24 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
 from typing import Any
-
-from pydantic import ValidationError
 
 from fastmcp import FastMCP
 
+from autotask.batch import (
+    BatchValidationError,
+    check_written_fields,
+    failure_text,
+    parse_operations,
+    parse_updates,
+    positive_id,
+    run_batch,
+    valid_entity_name,
+)
 from autotask.client import AutotaskClient
 from autotask.config import AutotaskConfig
 from autotask.entities.manager import EntityManager
-from autotask.entity_paths import write_path
-from autotask.exceptions import AutotaskError
+from autotask.exceptions import AutotaskError, AutotaskWriteUncertainError
 from autotask.models.base import AutotaskModel, get_model_class
 from autotask.query import Q
 
@@ -37,6 +43,7 @@ Autotask PSA REST API tools. Important behavioral notes:
 - Filter, projection, and write field names are case-insensitive. Unknown names are refused
   with suggestions. Filters must use queryable fields. Use autotask_field_info to inspect fields.
 - Updates use PATCH (partial) — only specified fields change; unspecified fields are untouched.
+- When the owner has approved a set of changes, send them in one autotask_batch call.
 - Max 500 records per query page; pagination is automatic.
 - Rows are large (tickets carry full descriptions). Pass include_fields to autotask_query and
   autotask_get with just the fields you need; the result stays small enough to read whole.
@@ -47,11 +54,7 @@ Autotask PSA REST API tools. Important behavioral notes:
 - Empty results from queries may indicate permission issues, not missing data.
 """
 
-_ENTITY_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9]{1,60}$")
 _MAX_QUERY_LIMIT = 500
-_MAX_BATCH = 50  # two requests per item, one at a time: keeps a call well inside client timeouts
-_STOP_AFTER_FAILURES = 3  # in a row: a systemic failure (auth, outage) should not burn the rest
-_BATCH_KEYS = frozenset({"id", "fields", "parent_id"})
 
 mcp = FastMCP(
     name="autotask",
@@ -66,7 +69,7 @@ def _error(msg: str) -> str:
 
 def _validate_entity(entity: str) -> str | None:
     """Validate entity name. Returns error JSON string if invalid, None if OK."""
-    if not _ENTITY_NAME_RE.fullmatch(entity):
+    if not valid_entity_name(entity):
         return _error("Invalid entity name. Use PascalCase (e.g., Tickets, Companies).")
     return None
 
@@ -215,6 +218,29 @@ async def autotask_get(
         return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
 
 
+async def _write_one(
+    entity: str,
+    fields: dict[str, Any],
+    *,
+    entity_id: int | None = None,
+    parent_id: int | None,
+    parent_entity: str | None,
+) -> str:
+    try:
+        em = await _get_manager()
+        write = await em.prepare_write(
+            entity, fields, entity_id=entity_id, parent_id=parent_id, parent_entity=parent_entity
+        )
+        row = await em.write_and_read(write)
+    except AutotaskWriteUncertainError as e:
+        return json.dumps({"error": str(e), "uncertain": True})
+    except Exception as e:
+        return _error(failure_text(e))
+    verification = check_written_fields(write.body, row)
+    verification.pop("now", None)
+    return json.dumps({**row, **verification}, indent=2, default=str)
+
+
 @mcp.tool
 async def autotask_create(
     entity: str,
@@ -222,11 +248,11 @@ async def autotask_create(
     parent_id: int | None = None,
     parent_entity: str | None = None,
 ) -> str:
-    """Create an Autotask entity: any entity Autotask allows creating, not only modeled ones.
+    """Create any entity Autotask allows creating.
 
     The write path comes from Autotask's REST spec: a child entity (TicketChecklistItems,
     QuoteItems, TicketCharges, Tasks...) needs parent_id, and parent_entity when it has more
-    than one parent. Autotask itself validates the fields.
+    than one parent. Returns the saved record, with did_not_stick and not_returned when applicable.
 
     Args:
         entity: Entity type name (e.g., Tickets, Opportunities, TicketChecklistItems).
@@ -236,22 +262,7 @@ async def autotask_create(
     """
     if err := _validate_entity(entity):
         return err
-    model_class = get_model_class(entity)
-    em = await _get_manager()
-    try:
-        if model_class is None:
-            raw = await em.create_raw(
-                entity, fields, parent_id=parent_id, parent_entity=parent_entity
-            )
-            return json.dumps(_serialize(raw), indent=2, default=str)
-        body = await em.normalize_write_fields(entity, fields)
-        instance = model_class.model_validate(body)
-        result = await em.create(instance, parent_id=parent_id)
-        return json.dumps(_serialize(result), indent=2, default=str)
-    except ValidationError as e:
-        return _error(f"Field validation failed: {e.errors(include_url=False)}")
-    except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+    return await _write_one(entity, fields, parent_id=parent_id, parent_entity=parent_entity)
 
 
 @mcp.tool
@@ -262,9 +273,12 @@ async def autotask_update(
     parent_id: int | None = None,
     parent_entity: str | None = None,
 ) -> str:
-    """Update an Autotask entity (PATCH: only specified fields change), for any entity Autotask
-    allows updating, not only modeled ones. A child entity needs parent_id (and parent_entity
-    when it has more than one parent); the path comes from Autotask's REST spec.
+    """Update specified fields of an Autotask entity via PATCH.
+
+    The write path comes from Autotask's REST spec. Supply parent_id for a child if its
+    parent cannot be inferred, and parent_entity when the parent route is ambiguous.
+
+    Returns the saved record, with did_not_stick and not_returned when applicable.
 
     Args:
         entity: Entity type name (e.g., Tickets, Opportunities).
@@ -275,56 +289,11 @@ async def autotask_update(
     """
     if err := _validate_entity(entity):
         return err
-    model_class = get_model_class(entity)
-    em = await _get_manager()
-    try:
-        if model_class is None:
-            raw = await em.update_raw(
-                entity, id, fields, parent_id=parent_id, parent_entity=parent_entity
-            )
-            return json.dumps(_serialize(raw), indent=2, default=str)
-        body = await em.normalize_write_fields(entity, fields)
-        instance = model_class.model_validate({**body, "id": id})
-        result = await em.update(instance, parent_id=parent_id)
-        return json.dumps(_serialize(result), indent=2, default=str)
-    except ValidationError as e:
-        return _error(f"Field validation failed: {e.errors(include_url=False)}")
-    except Exception as e:
-        return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
-
-
-def _batch_problem(updates: Any) -> str | None:
-    """Why a batch cannot run, checked for every item before any write; None when it can."""
-    if not isinstance(updates, list) or not updates:
-        return "updates must be a non-empty list"
-    if len(updates) > _MAX_BATCH:
-        return f"updates holds {len(updates)} items; at most {_MAX_BATCH} per call"
-    seen: set[int] = set()
-    for n, item in enumerate(updates, start=1):
-        if not isinstance(item, dict) or not _BATCH_KEYS.issuperset(item):
-            return f"update {n} must be an object with id, fields and an optional parent_id"
-        uid = item.get("id")
-        if not isinstance(uid, int) or isinstance(uid, bool) or uid <= 0:
-            return f"update {n} has no positive integer id"
-        if uid in seen:
-            return f"id {uid} appears twice"
-        seen.add(uid)
-        fields = item.get("fields")
-        if not isinstance(fields, dict) or not fields or any(key.casefold() == "id" for key in fields):
-            return f"update {n} (id {uid}) needs a non-empty fields object without id"
-        parent_id = item.get("parent_id")
-        if parent_id is not None and (not isinstance(parent_id, int) or isinstance(parent_id, bool)):
-            return f"update {n} (id {uid}) has a parent_id that is not an integer"
-    return None
-
-
-def _failure_text(e: Exception) -> str:
-    """The message a tool returns for a failed write."""
-    if isinstance(e, ValidationError):
-        return f"Field validation failed: {e.errors(include_url=False)}"
-    if isinstance(e, (ValueError, TypeError)) and not isinstance(e, AutotaskError):
-        return f"Field values cannot be sent as JSON: {e}"
-    return str(e) if isinstance(e, AutotaskError) else "Internal error"
+    if not positive_id(id):
+        return _error("id must be a positive integer")
+    return await _write_one(
+        entity, fields, entity_id=id, parent_id=parent_id, parent_entity=parent_entity
+    )
 
 
 @mcp.tool
@@ -336,7 +305,7 @@ async def autotask_update_many(
     """Apply a listed set of PATCH updates to one entity type in one call, so one approval
     covers exactly these changes. The tool checks every item's shape and field names, plus
     field values for modeled entities, before writing. It then applies updates one at a time.
-    After 3 consecutive failures, the remaining updates are reported as not run.
+    The batch stops after 3 consecutive failures or immediately after an uncertain write.
 
     Args:
         entity: Entity type name (e.g., Opportunities, Tickets).
@@ -345,59 +314,16 @@ async def autotask_update_many(
             when omitted, one extra request per item. Only the named fields change.
         parent_entity: Parent entity name, only for a child entity with more than one parent.
 
-    Returns one result per id: ok with the updated fields as Autotask now holds them, or the
-    error.
+    Returns one result per ID with the saved field values in now, and did_not_stick or
+    not_returned when applicable. Failed or skipped writes include an error.
     """
     if err := _validate_entity(entity):
         return err
-    if problem := _batch_problem(updates):
-        return _error(problem)
-    model_class = get_model_class(entity)
-    em = await _get_manager()
-    prepared: list[tuple[int, dict[str, Any], int | None]] = []
-    for item in updates:
-        # Everything a write could refuse locally is refused here, before the first write:
-        # the field values as the PATCH will encode them, and (unmodeled) the route.
-        uid, parent_id = item["id"], item.get("parent_id")
-        try:
-            if model_class is None:
-                write_path(entity, "PATCH", parent_id=parent_id, parent_entity=parent_entity)
-            fields = await em.normalize_write_fields(entity, item["fields"])
-            body = {**fields, "id": uid}
-            if model_class is not None:
-                update = model_class.model_validate(body).for_update()
-                body = await em.normalize_write_fields(entity, update)
-            # Encoded the way httpx sends a JSON body (non-ASCII kept, UTF-8), so a value it
-            # cannot carry (NaN, a lone surrogate) is refused here.
-            json.dumps(body, allow_nan=False, ensure_ascii=False).encode("utf-8")
-        except (ValidationError, AutotaskError, ValueError, TypeError) as e:
-            return _error(f"id {uid}: {_failure_text(e)}; nothing was written")
-        prepared.append((uid, fields, parent_id))
-    results: list[dict[str, Any]] = []
-    in_a_row = 0
-    for uid, fields, parent_id in prepared:
-        if in_a_row >= _STOP_AFTER_FAILURES:
-            results.append({"id": uid, "ok": False, "error": "not run: the batch stopped after "
-                            f"{_STOP_AFTER_FAILURES} failures in a row"})
-            continue
-        try:
-            row = await em.update_fields(
-                entity, uid, fields, parent_id=parent_id, parent_entity=parent_entity
-            )
-        except Exception as e:  # noqa: BLE001 - reported per item
-            results.append({"id": uid, "ok": False, "error": _failure_text(e)})
-            in_a_row += 1
-            continue
-        in_a_row = 0
-        if "read_back_error" in row:
-            # Written, but not read back: never report fields Autotask was not seen to hold.
-            results.append({"id": uid, "ok": True, "read_back_error": row["read_back_error"]})
-        else:
-            result: dict[str, Any] = {"id": uid, "ok": True, "now": {k: row[k] for k in fields if k in row}}
-            if missing := [k for k in fields if k not in row]:
-                # Autotask omits some fields from a row (an empty UDF, for one): unseen, not null.
-                result["not_returned"] = missing
-            results.append(result)
+    try:
+        operations = parse_updates(entity, updates, parent_entity)
+        results = await run_batch(await _get_manager(), operations)
+    except (BatchValidationError, AutotaskError) as e:
+        return _error(str(e))
     updated = sum(1 for r in results if r["ok"])
     return json.dumps(
         {
@@ -405,6 +331,49 @@ async def autotask_update_many(
             "requested": len(updates),
             "updated": updated,
             "failed": len(updates) - updated,
+            "results": results,
+        },
+        default=str,
+    )
+
+
+@mcp.tool
+async def autotask_batch(operations: list[dict[str, Any]]) -> str:
+    """Apply up to 50 ordered creates and updates across Autotask entity types in one call.
+
+    Each operation has op (create or update), entity, and a fields object. An update needs id.
+    Supply parent_id for a child and parent_entity when the parent route is ambiguous.
+    Name a create with ref, for example "t1". A later operation can use "$t1" as id, parent_id,
+    or any top-level field value to use the created record's ID. Strings beginning with $ in
+    those positions refer to earlier creates.
+
+    Preflight checks every operation before the first write. Execution stops after three
+    consecutive failures or immediately after an uncertain write. An operation that needs the
+    ID of a failed create is skipped. Each item costs one write plus one read-back, plus a
+    parent lookup only where a modeled child update needs one. A cold cache can also require
+    field or capability metadata reads.
+
+    Returns a result per operation in input order. A confirmed write has ok set to true, its
+    id, and either the read-back values in now or a read_back_error. did_not_stick lists fields
+    with different values and not_returned lists fields omitted by Autotask. An uncertain
+    outcome has uncertain set to true.
+    """
+    try:
+        parsed = parse_operations(operations)
+        results = await run_batch(await _get_manager(), parsed)
+    except (BatchValidationError, AutotaskError) as e:
+        return _error(str(e))
+    for operation, result in zip(parsed, results, strict=True):
+        result["op"] = "create" if operation.entity_id is None else "update"
+        result["entity"] = operation.entity
+        if "now" in result:
+            result.setdefault("did_not_stick", [])
+    succeeded = sum(1 for result in results if result["ok"])
+    return json.dumps(
+        {
+            "requested": len(operations),
+            "succeeded": succeeded,
+            "failed": len(operations) - succeeded,
             "results": results,
         },
         default=str,

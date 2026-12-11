@@ -6,13 +6,20 @@ for the ~200 entity types without hand-crafted models.
 
 from __future__ import annotations
 
+import json
 from copy import deepcopy
+from dataclasses import dataclass
 from time import monotonic
 from typing import Any
 
 from autotask.client import AutotaskClient
 from autotask.entity_paths import WriteRouteError, child_routes, write_path
-from autotask.exceptions import AutotaskError, AutotaskFieldError, AutotaskNotFoundError
+from autotask.exceptions import (
+    AutotaskError,
+    AutotaskFieldError,
+    AutotaskNotFoundError,
+    AutotaskWriteUncertainError,
+)
 from autotask.metadata import EntityFields, FieldCatalog
 from autotask.models.base import AutotaskModel, get_model_class
 from autotask.query import Q
@@ -32,6 +39,19 @@ _REFERENCE_NAMES = {
 }
 _REFERENCE_BATCH_SIZE = 500
 _REFERENCE_TTL_SECONDS = 60 * 60
+
+
+@dataclass(frozen=True)
+class PreparedWrite:
+    """The checked request body and route for a create or update."""
+
+    entity: str
+    body: dict[str, Any]
+    entity_id: int | None
+    path: str | None
+    parent_id: int | None = None
+    parent_entity: str | None = None
+    parent_field: str | None = None
 
 
 class EntityManager:
@@ -313,18 +333,12 @@ class EntityManager:
     ) -> AutotaskModel:
         """Create an entity. Returns the created entity."""
         cls = type(entity)
-        # A model with no parent field is written at its own path, whatever parent_id says.
-        has_parent = cls._parent_entity or cls._parent_id_field
-        parent_id = (parent_id or self._extract_parent_id(entity)) if has_parent else None
-        path = write_path(
-            cls._entity_type, "POST", parent_id=parent_id, parent_entity=cls._parent_entity
-        )
-        body = await self.normalize_write_fields(cls._entity_type, entity.for_create())
-        result = await self._client.post(path, json=body)
+        write = await self._prepare_model_write(entity, updating=False, parent_id=parent_id)
+        result = await self._send_write(write)
         item = result.get("item")
         item_id = result.get("itemId")
         if item is None and item_id is not None:
-            fetched = await self.get(cls, item_id, parent_id=parent_id)
+            fetched = await self.get(cls, item_id, parent_id=write.parent_id)
             return fetched  # type: ignore[return-value]
         return cls.model_validate(item or result)
 
@@ -336,32 +350,157 @@ class EntityManager:
     ) -> AutotaskModel:
         """Update an entity via PATCH (partial update, safe)."""
         cls = type(entity)
-        body = await self.normalize_write_fields(cls._entity_type, entity.for_update())
-        # A model with no parent field is written at its own path, whatever parent_id says.
-        has_parent = cls._parent_entity or cls._parent_id_field
-        parent_id = (parent_id or self._extract_parent_id(entity)) if has_parent else None
-        if has_parent and parent_id is None and cls._parent_id_field and entity.id is not None:
-            # An update names the record, not its parent: read the parent id off the record.
-            parent_id = await self._parent_of(cls, entity.id)
-        path = write_path(
-            cls._entity_type, "PATCH", parent_id=parent_id, parent_entity=cls._parent_entity
-        )
-        result = await self._client.patch(path, json=body)
-        item = result.get("item", result)
-        return cls.model_validate(item)
+        write = await self._prepare_model_write(entity, updating=True, parent_id=parent_id)
+        result = await self._send_write(write)
+        return cls.model_validate(result.get("item", result))
 
-    async def _parent_of(self, cls: type[AutotaskModel], entity_id: int) -> int | None:
-        field = cls._parent_id_field
-        assert field is not None
-        catalog = await self._field_catalog.get(cls._entity_type)
-        field = catalog.canonical_names([field])[field]
-        rows = await self._client.query_all(
+    async def prepare_write(
+        self,
+        entity_type: str,
+        fields: dict[str, Any],
+        *,
+        entity_id: int | None = None,
+        parent_id: int | None = None,
+        parent_entity: str | None = None,
+    ) -> PreparedWrite:
+        """Validate a field write. With no entity ID, prepare a create."""
+        model_class = get_model_class(entity_type)
+        if model_class is None:
+            write = await self._prepare_raw_write(
+                entity_type,
+                fields,
+                entity_id=entity_id,
+                parent_id=parent_id,
+                parent_entity=parent_entity,
+            )
+        else:
+            body = await self.normalize_write_fields(model_class._entity_type, fields)
+            if entity_id is not None:
+                body["id"] = entity_id
+            write = await self._prepare_model_write(
+                model_class.model_validate(body),
+                updating=entity_id is not None,
+                parent_id=parent_id,
+                parent_entity=parent_entity,
+            )
+        # Check the same JSON encoding httpx uses, including finite numbers and valid UTF-8.
+        json.dumps(write.body, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        return write
+
+    async def _prepare_model_write(
+        self,
+        entity: AutotaskModel,
+        *,
+        updating: bool,
+        parent_id: int | None,
+        parent_entity: str | None = None,
+    ) -> PreparedWrite:
+        cls = type(entity)
+        parent_field = None
+        if cls._parent_entity or cls._parent_id_field:
+            if not parent_entity or not cls._parent_entity or (
+                parent_entity.casefold() == cls._parent_entity.casefold()
+            ):
+                parent_entity = parent_entity or cls._parent_entity
+                parent_id = parent_id or self._extract_parent_id(entity)
+                if updating and parent_id is None:
+                    parent_field = cls._parent_id_field
+        elif parent_entity is None:
+            parent_id = None
+
+        # Validate a child update's route now, even if the record's parent ID is still unknown.
+        path = write_path(
             cls._entity_type,
+            "PATCH" if updating else "POST",
+            parent_id=1 if parent_field else parent_id,
+            parent_entity=parent_entity,
+        )
+        fields = entity.for_update() if updating else entity.for_create()
+        body = await self.normalize_write_fields(cls._entity_type, fields)
+        if parent_field:
+            catalog = await self._field_catalog.get(cls._entity_type)
+            parent_field = catalog.canonical_names([parent_field])[parent_field]
+        return PreparedWrite(
+            entity=cls._entity_type,
+            body=body,
+            entity_id=entity.id if updating else None,
+            path=None if parent_field else path,
+            parent_id=parent_id,
+            parent_entity=parent_entity,
+            parent_field=parent_field,
+        )
+
+    async def _prepare_raw_write(
+        self,
+        entity_type: str,
+        fields: dict[str, Any],
+        *,
+        entity_id: int | None,
+        parent_id: int | None,
+        parent_entity: str | None,
+    ) -> PreparedWrite:
+        creating = entity_id is None
+        path = write_path(
+            entity_type,
+            "POST" if creating else "PATCH",
+            parent_id=parent_id,
+            parent_entity=parent_entity,
+        )
+        body = await self.normalize_write_fields(entity_type, fields)
+        if creating:
+            body.pop("id", None)
+        else:
+            body["id"] = entity_id
+        await self._require_capability(entity_type, "canCreate" if creating else "canUpdate")
+        return PreparedWrite(entity_type, body, entity_id, path)
+
+    async def _send_write(self, write: PreparedWrite) -> dict[str, Any]:
+        path = write.path
+        if write.entity_id is None:
+            assert path is not None
+            return await self._client.post(path, json=write.body)
+        if path is None:
+            assert write.parent_field is not None
+            parent_id = await self._parent_of(write.entity, write.entity_id, write.parent_field)
+            path = write_path(
+                write.entity, "PATCH", parent_id=parent_id, parent_entity=write.parent_entity
+            )
+        return await self._client.patch(path, json=write.body)
+
+    async def write_and_read(self, write: PreparedWrite) -> dict[str, Any]:
+        """Send the prepared write and fetch the persisted record by ID."""
+        response = await self._send_write(write)
+        entity_id = write.entity_id
+        if entity_id is None:
+            item = response.get("item")
+            item_id = item.get("id") if isinstance(item, dict) else None
+            entity_id = self._created_id(response.get("itemId"), item_id, response.get("id"))
+            if entity_id is None:
+                raise AutotaskWriteUncertainError(
+                    f"{write.entity} create returned no usable ID. The write may have landed."
+                )
+        return await self._read_back(write.entity, entity_id)
+
+    @staticmethod
+    def _created_id(*values: object) -> int | None:
+        for value in values:
+            if isinstance(value, str) and value.isdecimal():
+                try:
+                    value = int(value)
+                except ValueError:
+                    continue
+            if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+                return value
+        return None
+
+    async def _parent_of(self, entity_type: str, entity_id: int, field: str) -> int | None:
+        rows = await self._client.query_all(
+            entity_type,
             [{"field": "id", "op": "eq", "value": entity_id}],
             include_fields=[field],
         )
         if not rows:
-            raise AutotaskNotFoundError(f"{cls._entity_type} {entity_id} not found")
+            raise AutotaskNotFoundError(f"{entity_type} {entity_id} not found")
         value = rows[0].get(field)
         return int(value) if value is not None else None
 
@@ -375,11 +514,10 @@ class EntityManager:
     ) -> dict[str, Any]:
         """Create an entity that has no model: its REST spec must offer the route and Autotask
         must allow the create (entityInformation canCreate). Returns the created record."""
-        path = write_path(entity_type, "POST", parent_id=parent_id, parent_entity=parent_entity)
-        body = await self.normalize_write_fields(entity_type, fields)
-        body.pop("id", None)
-        await self._require_capability(entity_type, "canCreate")
-        result = await self._client.post(path, json=body)
+        write = await self._prepare_raw_write(
+            entity_type, fields, entity_id=None, parent_id=parent_id, parent_entity=parent_entity
+        )
+        result = await self._send_write(write)
         item = result.get("item")
         if item is not None:
             return dict(item)
@@ -400,11 +538,16 @@ class EntityManager:
         """PATCH an entity that has no model (only the named fields change): its REST spec must
         offer the route and Autotask must allow the update (entityInformation canUpdate).
         Returns the record as Autotask holds it after the write."""
-        path = write_path(entity_type, "PATCH", parent_id=parent_id, parent_entity=parent_entity)
-        body = await self.normalize_write_fields(entity_type, fields)
-        await self._require_capability(entity_type, "canUpdate")
-        await self._client.patch(path, json={**body, "id": entity_id})
-        return await self._read_back(entity_type, entity_id)
+        if entity_id is None:
+            raise ValueError("entity_id is required for update_raw()")
+        write = await self._prepare_raw_write(
+            entity_type,
+            fields,
+            entity_id=entity_id,
+            parent_id=parent_id,
+            parent_entity=parent_entity,
+        )
+        return await self.write_and_read(write)
 
     async def update_fields(
         self,
@@ -417,14 +560,16 @@ class EntityManager:
     ) -> dict[str, Any]:
         """PATCH the named fields of one record, modeled or not, and return the record as
         Autotask holds it after the write (a PATCH answers with little more than the id)."""
-        model_class = get_model_class(entity_type)
-        if model_class is None:
-            return await self.update_raw(
-                entity_type, entity_id, fields, parent_id=parent_id, parent_entity=parent_entity
-            )
-        body = await self.normalize_write_fields(entity_type, fields)
-        await self.update(model_class.model_validate({**body, "id": entity_id}), parent_id=parent_id)
-        return await self._read_back(entity_type, entity_id)
+        if entity_id is None:
+            raise ValueError("entity_id is required for update_fields()")
+        write = await self.prepare_write(
+            entity_type,
+            fields,
+            entity_id=entity_id,
+            parent_id=parent_id,
+            parent_entity=parent_entity,
+        )
+        return await self.write_and_read(write)
 
     async def _require_capability(self, entity_type: str, capability: str) -> None:
         """Autotask's own canCreate/canUpdate flag, read once per entity per process."""
@@ -446,11 +591,11 @@ class EntityManager:
             rows = await self._client.query_all(
                 entity_type, [{"field": "id", "op": "eq", "value": entity_id}]
             )
+            if rows:
+                return {**rows[0], "id": entity_id}
         except Exception as e:  # noqa: BLE001 - any failure here follows a committed write
             return {"id": entity_id, "read_back_error": f"{type(e).__name__}: {e}"}
-        if not rows:
-            return {"id": entity_id, "read_back_error": f"{entity_type} {entity_id} not found"}
-        return dict(rows[0])
+        return {"id": entity_id, "read_back_error": f"{entity_type} {entity_id} not found"}
 
     async def delete(
         self,

@@ -173,7 +173,12 @@ async def test_filter_copy_keeps_udfs_and_leaves_q_reusable(backend):
 )
 @pytest.mark.parametrize("entity", ["Tickets", "Opportunities"])
 async def test_unknown_write_fields_fail_before_any_write(backend, entity, tool, arguments):
-    backend.get.return_value = {"fields": [{"name": "title"}, {"name": "status"}]}
+    def metadata(path):
+        if path.endswith("/fields"):
+            return {"fields": [{"name": "title"}, {"name": "status"}]}
+        return {"info": {"canUpdate": True}}
+
+    backend.get.side_effect = metadata
 
     result = await call_tool(tool, entity=entity, **arguments)
 
