@@ -15,6 +15,7 @@ from typing import Any
 
 from fastmcp import FastMCP
 
+from autotask.attachments import attachment_route, download_attachment
 from autotask.batch import (
     BatchValidationError,
     check_written_fields,
@@ -38,6 +39,7 @@ Autotask PSA REST API tools. Important behavioral notes:
 - Entity names are PascalCase plural (Tickets, Companies, Resources, Projects, TimeEntries).
 - Child reads take parent_id (e.g., the ticket ID for TicketNotes) and are routed for you.
   Supply parent_entity when the parent is ambiguous or the child has no published write route.
+- Use autotask_attachment_download to read attachment contents into a local file.
 - Filters use field=value with optional __op suffix: status=8, id__gt=100, title__contains=server.
 - Supported operators: eq, noteq, gt, gte, lt, lte, beginsWith, endsWith, contains, in, notIn.
 - Filter, projection, and write field names are case-insensitive. Unknown names are refused
@@ -216,6 +218,32 @@ async def autotask_get(
         return json.dumps(_serialize(result), default=str)
     except Exception as e:
         return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+
+
+@mcp.tool
+async def autotask_attachment_download(
+    parent_entity: str, parent_id: int, attachment_id: int
+) -> str:
+    """Download an attachment to the server's local cache. Costs one GET per call.
+
+    Returns the local file path, byte count, content type, and title.
+
+    Args:
+        parent_entity: Parent entity name (e.g., Tickets, Projects).
+        parent_id: ID of the record the attachment belongs to.
+        attachment_id: ID of the attachment to download.
+    """
+    if not positive_id(parent_id) or not positive_id(attachment_id):
+        return _error("parent_id and attachment_id must be positive integers")
+    try:
+        route = attachment_route(parent_entity)
+        em = await _get_manager()
+        result = await download_attachment(em._client, route, parent_id, attachment_id)
+        return json.dumps(result)
+    except OSError:
+        return _error("Could not save the attachment to the local cache")
+    except Exception as e:
+        return _error(failure_text(e))
 
 
 async def _write_one(

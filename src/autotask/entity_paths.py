@@ -51,6 +51,15 @@ def child_routes(entity: str) -> list[ChildRoute]:
     return [ChildRoute(r["parent"], r["path"], tuple(r["methods"])) for r in routes]
 
 
+def route_under(parent: str, path: str) -> ChildRoute | None:
+    """The route at `{parent}/{id}/{path}`, or None when the spec has none."""
+    for routes in _load()["children"].values():
+        for r in routes:
+            if r["parent"] == parent and r["path"] == path:
+                return ChildRoute(r["parent"], r["path"], tuple(r["methods"]))
+    return None
+
+
 def top_level_methods(entity: str) -> tuple[str, ...]:
     """The write methods the spec gives this entity at its own path; empty when it has none."""
     return tuple(_load()["top_level"].get(entity, ()))
