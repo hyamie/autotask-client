@@ -47,7 +47,7 @@ class EntityFields:
                 raise AutotaskError(f"{entity} entityInformation/fields returned an unnamed field")
             key = name.casefold()
             self.by_name[key] = field
-            if field.get("isPicklist") is True and key != "userdefinedfields":
+            if field.get("isPickList") is True and key != "userdefinedfields":
                 self.picklist_labels[key] = {
                     str(value["value"]): value["label"]
                     for value in field.get("picklistValues") or ()
