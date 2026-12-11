@@ -234,6 +234,7 @@ class EntityManager:
             batch = missing[start : start + _REFERENCE_BATCH_SIZE]
             rows = await self._client.query_all(
                 entity, [{"field": "id", "op": "in", "value": batch}],
+                max_records=len(batch),
                 include_fields=["id", *name_fields],
             )
             found = {

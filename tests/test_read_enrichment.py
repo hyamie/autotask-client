@@ -6,6 +6,7 @@ from fastmcp import Client
 
 from autotask import mcp_server
 from autotask.client import AutotaskClient
+from autotask.config import AutotaskConfig
 from autotask.entities import manager
 from autotask.entities.manager import EntityManager
 
@@ -121,13 +122,40 @@ async def test_expansion_batches_and_caches_across_mcp_reads(reads, monkeypatch)
 
 async def test_reference_fields_share_batches_of_at_most_500(reads):
     em, client, tickets = reads
+    resource_client = AutotaskClient(
+        AutotaskConfig(username="user@example.com", secret="secret", integration_code="code")
+    )
+
+    async def post(path, *, json):
+        assert path == "Resources/query"
+        batch = json["filter"][0]["value"]
+        if len(json["filter"]) > 1:
+            return {"items": []}
+        return {
+            "items": [
+                {"id": uid, "firstName": "First", "lastName": "Last"} for uid in sorted(batch)
+            ]
+        }
+
+    resource_client.post = AsyncMock(side_effect=post)
+    source_query = client.query_all.side_effect
+
+    async def query_all(entity, filters, **kwargs):
+        if entity == "Resources":
+            return await resource_client.query_all(entity, filters, **kwargs)
+        return await source_query(entity, filters, **kwargs)
+
+    client.query_all.side_effect = query_all
     tickets[:] = [
         {"assignedResourceID": uid, "creatorResourceID": uid + 600}
         for uid in range(1, 601)
     ]
     fields = ["assignedResourceID", "creatorResourceID"]
     result = await em.query("Tickets", fields=fields, expand=fields)
-    batches = resource_batches(client)
+    batches = [
+        call.kwargs["json"]["filter"][0]["value"]
+        for call in resource_client.post.await_args_list
+    ]
     assert [len(batch) for batch in batches] == [500, 500, 200]
     assert sorted(uid for batch in batches for uid in batch) == list(range(1, 1201))
     assert len(result) == 600

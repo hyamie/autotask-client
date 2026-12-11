@@ -253,8 +253,8 @@ pip install autotask-client[mcp]
 
 | Tool | Description |
 |------|-------------|
-| `autotask_query` | Query any entity with filters and pagination |
-| `autotask_get` | Get a single entity by ID |
+| `autotask_query` | Query any entity with filters and pagination. Supports `labels` and `expand`. |
+| `autotask_get` | Get a single entity by ID. Supports `labels` and `expand`. |
 | `autotask_create` | Create any entity Autotask allows creating (child entities take `parent_id`, and `parent_entity` when they have several parents) |
 | `autotask_update` | PATCH update of any entity Autotask allows updating (only specified fields change) |
 | `autotask_update_many` | Up to 50 PATCH updates to one entity type in one call (one approval for an exact list); every item is checked before any write, one that fails does not stop the rest, and 3 failures in a row stop the batch |
@@ -263,6 +263,11 @@ pip install autotask-client[mcp]
 | `autotask_field_info` | Field definitions, types, picklist references |
 | `autotask_resolve_picklist` | Resolve picklist field to {id: label} mapping |
 | `autotask_whoami` | Authenticated user's resource record |
+
+`labels` adds picklist labels using the cached field catalog with no extra requests beyond
+loading that catalog. `expand` adds names for selected reference fields. For each referenced
+entity, it sends one query per batch of up to 500 distinct IDs that need a lookup and caches
+the results for one hour.
 
 ### Claude Desktop Configuration
 
