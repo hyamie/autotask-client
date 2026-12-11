@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import errno
 import json
+import logging
 import os
 import sys
 import tempfile
 from collections.abc import Awaitable, Callable, Iterable
 from difflib import get_close_matches
+from hashlib import sha256
 from pathlib import Path
 from time import time
 from typing import Any
@@ -23,6 +25,7 @@ else:
     import fcntl
 
 _TTL_SECONDS = 24 * 60 * 60
+_logger = logging.getLogger(__name__)
 
 
 class EntityFields:
@@ -35,6 +38,8 @@ class EntityFields:
         fields = response.get("fields") if isinstance(response, dict) else None
         if not isinstance(fields, list):
             raise AutotaskError(f"{entity} entityInformation/fields returned no field list")
+        if not fields:
+            raise AutotaskError(f"{entity} entityInformation/fields returned an empty field list")
         for field in fields:
             name = field.get("name") if isinstance(field, dict) else None
             if not isinstance(name, str) or not name:
@@ -72,48 +77,79 @@ class EntityFields:
 
 
 class FieldCatalog:
-    """Make one fields request per entity per 24 hours per machine.
+    """Cache an identity's field definitions for up to 24 hours.
 
-    Processes share a disk cache at ~/.cache/autotask/fields by default. Set
-    AUTOTASK_CACHE_DIR to use a different directory. Failed requests and invalid
-    responses are retried on the next call.
+    Processes with the same connected identity share a disk cache under
+    ~/.cache/autotask/fields by default. Set AUTOTASK_CACHE_DIR to use a different
+    directory. Without an identity or a usable cache directory, cache in memory.
     """
 
     def __init__(
         self,
         fetch: Callable[[str], Awaitable[dict[str, Any]]],
         cache_dir: Path | None = None,
+        *,
+        identity: Callable[[], tuple[str | None, str]] | None = None,
     ) -> None:
         self._fetch = fetch
         if cache_dir is None:
             configured = os.environ.get("AUTOTASK_CACHE_DIR")
             cache_dir = Path(configured) if configured else Path.home() / ".cache/autotask/fields"
         self._cache_dir = cache_dir
+        self._identity = identity
+        self._identity_dir: Path | None = None
         self._entries: dict[str, tuple[float, EntityFields]] = {}
+
+    def _cache_path(self, entity: str) -> Path | None:
+        if self._identity_dir is None and self._identity is not None:
+            base_url, username = self._identity()
+            if isinstance(base_url, str) and base_url and isinstance(username, str) and username:
+                identity_key = sha256(f"{base_url}\0{username}".encode()).hexdigest()[:16]
+                self._identity_dir = self._cache_dir / identity_key
+        if self._identity_dir is None:
+            return None
+        return self._identity_dir / f"{quote(entity, safe='')}.json"
 
     async def get(self, entity: str) -> EntityFields:
         entry = self._entries.get(entity)
         if entry is not None and _fresh(entry[0]):
             return entry[1]
 
-        path = self._cache_dir / f"{quote(entity, safe='')}.json"
-        self._cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        # The separate lock file has a stable inode while the cache entry is replaced.
-        fd = os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        path = self._cache_path(entity)
+        entry = None
+        fd = None
         try:
-            await _lock(fd)
-            entry = self._entries.get(entity)
-            if entry is not None and _fresh(entry[0]):
-                return entry[1]
-            entry = self._read(entity, path)
+            try:
+                if path is not None:
+                    self._cache_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    path.parent.mkdir(mode=0o700, exist_ok=True)
+                    # The separate lock file has a stable inode while the cache entry is replaced.
+                    fd = os.open(path.with_suffix(".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+                    await _lock(fd)
+                    entry = self._entries.get(entity)
+                    if entry is not None and _fresh(entry[0]):
+                        return entry[1]
+                    entry = self._read(entity, path)
+            except OSError as error:
+                _logger.warning("Could not read the field cache for %s: %s", entity, error)
+                entry = None
+                path = None
             if entry is None:
                 fields = EntityFields(entity, await self._fetch(entity))
                 entry = (time(), fields)
-                self._write(path, entry)
+                if path is not None:
+                    try:
+                        self._write(path, entry)
+                    except OSError as error:
+                        _logger.warning("Could not write the field cache for %s: %s", entity, error)
             self._entries[entity] = entry
             return entry[1]
         finally:
-            os.close(fd)
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError as error:
+                    _logger.warning("Could not close the field cache lock for %s: %s", entity, error)
 
     @staticmethod
     def _read(entity: str, path: Path) -> tuple[float, EntityFields] | None:

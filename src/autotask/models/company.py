@@ -20,5 +20,4 @@ class Company(AutotaskModel):
     city: str | None = None
     state: str | None = None
     postalCode: str | None = None
-    country: str | None = None
     ownerResourceID: int | None = None

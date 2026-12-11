@@ -31,7 +31,7 @@ Autotask PSA REST API tools. Important behavioral notes:
 
 - Entity names are PascalCase plural (Tickets, Companies, Resources, Projects, TimeEntries).
 - Child reads take parent_id (e.g., the ticket ID for TicketNotes) and are routed for you.
-  Supply parent_entity when an unmodeled child has more than one possible parent.
+  Supply parent_entity when the parent is ambiguous or the child has no published write route.
 - Filters use field=value with optional __op suffix: status=8, id__gt=100, title__contains=server.
 - Supported operators: eq, noteq, gt, gte, lt, lte, beginsWith, endsWith, contains, in, notIn.
 - Filter, projection, and write field names are case-insensitive. Unknown names are refused
@@ -139,7 +139,7 @@ async def autotask_query(
         include_fields: Return only these fields, e.g. ["id", "ticketNumber", "status",
                  "queueID"]. Whole rows are large (a ticket carries its full description);
                  naming the fields you need keeps the result small enough to read whole.
-        parent_entity: Parent entity name when the child has more than one possible parent.
+        parent_entity: Parent entity name when the parent is ambiguous or there is no write route.
     """
     if err := _validate_entity(entity):
         return err
@@ -176,7 +176,7 @@ async def autotask_get(
         id: The entity ID.
         parent_id: Parent entity ID for child entities.
         include_fields: Return only these fields, e.g. ["id", "endDate", "status"].
-        parent_entity: Parent entity name when the child has more than one possible parent.
+        parent_entity: Parent entity name when the parent is ambiguous or there is no write route.
     """
     if err := _validate_entity(entity):
         return err

@@ -16,6 +16,11 @@ from autotask.metadata import EntityFields, FieldCatalog
 from autotask.models.base import AutotaskModel, get_model_class
 from autotask.query import Q
 
+_PARENT_ENTITIES_BY_ROUTE = {
+    "expenses": "expensereports",
+    "userdefinedfields": "userdefinedfielddefinitions",
+}
+
 
 class EntityManager:
     """CRUD operations for Autotask entities.
@@ -33,7 +38,9 @@ class EntityManager:
 
     def __init__(self, client: AutotaskClient) -> None:
         self._client = client
-        self._field_catalog = FieldCatalog(self._fetch_field_info)
+        self._field_catalog = FieldCatalog(
+            self._fetch_field_info, identity=lambda: (client.base_url, client.username)
+        )
         self._capabilities: dict[str, dict[str, Any]] = {}
 
     async def get(
@@ -125,35 +132,42 @@ class EntityManager:
         model_class: type[AutotaskModel] | None,
         parent_entity: str | None,
     ) -> str:
-        if model_class and model_class._parent_id_field:
+        if model_class and model_class._parent_id_field and (
+            parent_entity is None
+            or parent_entity.casefold() == (model_class._parent_entity or "").casefold()
+        ):
             return model_class._parent_id_field
 
         entity = catalog.entity
-        parents = sorted({route.parent for route in child_routes(entity)})
-        parent_key = parent_entity.casefold() if parent_entity is not None else None
-        matches = [
-            parent for parent in parents if parent_key is None or parent.casefold() == parent_key
-        ]
-        if len(matches) != 1:
-            options = ", ".join(parents) or "none"
-            requested = f" matching {parent_entity!r}" if parent_entity is not None else ""
-            raise AutotaskFieldError(
-                f"{entity} needs one parent entity{requested}. Available parents: {options}"
-            )
-        parent = matches[0].casefold()
-        singular = parent[:-3] + "y" if parent.endswith("ies") else parent.removesuffix("s")
-        candidates: list[str] = [
-            field["name"]
-            for field in catalog.by_name.values()
-            if field.get("isReference") is True
-            and str(field.get("referenceEntityType", "")).casefold() == singular
-        ]
+        parent = parent_entity
+        if parent is None:
+            parents = sorted({route.parent for route in child_routes(entity)})
+            if len(parents) != 1:
+                options = ", ".join(parents) or "none"
+                raise AutotaskFieldError(
+                    f"{entity} needs one parent entity. Available parents: {options}"
+                )
+            parent = parents[0]
+
+        parent_key = parent.casefold()
+        parent_type = _PARENT_ENTITIES_BY_ROUTE.get(parent_key, parent_key)
+        candidates: list[str] = []
+        for name in dict.fromkeys((parent_key, parent_type)):
+            singular = name[:-3] + "y" if name.endswith("ies") else name.removesuffix("s")
+            candidates = [
+                field["name"]
+                for field in catalog.by_name.values()
+                if field.get("isReference") is True
+                and str(field.get("referenceEntityType", "")).casefold() == singular
+            ]
+            if candidates:
+                break
         if not candidates and (fallback := catalog.by_name.get("parentid")) is not None:
             candidates.append(fallback["name"])
         if len(candidates) != 1:
             options = ", ".join(candidates) or "none"
             raise AutotaskFieldError(
-                f"{entity} needs one parent field for {matches[0]}. Candidate fields: {options}"
+                f"{entity} needs one parent field for {parent}. Candidate fields: {options}"
             )
         return candidates[0]
 

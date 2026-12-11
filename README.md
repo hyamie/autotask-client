@@ -131,6 +131,23 @@ await em.create_raw("Contacts", {...}, parent_id=9)                             
 
 Typed writes take their URL from the same table.
 
+### Field metadata and child reads
+
+Filter, projection, and write field names are case-insensitive. Unknown names are rejected with
+close matches when available. Field definitions and picklist values are cached for 24 hours, so
+a new picklist value can take up to a day to appear. The cache lives under
+`~/.cache/autotask/fields` by default, or under `AUTOTASK_CACHE_DIR` when set. Each API base URL
+and username pair has its own subdirectory, named with the first 16 hex characters of the
+SHA-256 hash of the base URL, a NUL separator, and the username.
+
+When a child has several possible parents or no published write route, specify `parent_entity`
+alongside `parent_id` in `query` or `get`. For `ExpenseItems`, `Expenses` selects the
+`expenseReportID` reference.
+
+```python
+items = await em.query("ExpenseItems", parent_id=5, parent_entity="Expenses")
+```
+
 ## CLI
 
 Output is JSON by default (designed for scripting/AI consumption). Use `--table` for human-readable output.

@@ -12,7 +12,7 @@ from autotask.query import Q
 @pytest.fixture
 def field_metadata():
     names = {
-        "Companies": (),
+    "Companies": ("companyName",),
         "Contracts": ("endDate",),
         "Opportunities": ("status", "title"),
         "ProjectNotes": ("noteType", "projectID", "publish", "title"),
@@ -279,10 +279,11 @@ class TestMetadata:
 
     @pytest.mark.asyncio
     async def test_field_info(self, manager, mock_client):
+        expected = {"fields": [{"name": "companyName"}]}
         response = await manager.field_info("Companies")
-        assert response == {"fields": []}
+        assert response == expected
         response["fields"].append({"name": "test"})
-        assert await manager.field_info("Companies") == {"fields": []}
+        assert await manager.field_info("Companies") == expected
         mock_client.get.assert_called_once_with(
             "Companies/entityInformation/fields"
         )

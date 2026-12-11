@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import stat
+from hashlib import sha256
 from types import SimpleNamespace
 
 import pytest
@@ -183,6 +184,7 @@ async def test_unknown_write_fields_fail_before_any_write(backend, entity, tool,
 
 
 async def test_modeled_write_preserves_udfs(backend):
+    backend.get.return_value = {"fields": [{"name": "id"}]}
     backend.patch.return_value = {"itemId": 1}
     udf_values = [{"name": "Custom Status", "value": "Open"}]
 
@@ -209,7 +211,15 @@ async def test_batch_update_canonicalizes_fields(backend):
     assert result["results"] == [{"id": 1, "ok": True, "now": {"title": "new"}}]
 
 
-async def test_queries_and_field_tools_share_cache(backend, field_cache):
+@pytest.fixture
+def identity_cache(backend, field_cache):
+    backend.base_url = "https://example.invalid/atservicesrest/v1.0"
+    backend.username = "tester@example.invalid"
+    key = sha256(f"{backend.base_url}\0{backend.username}".encode()).hexdigest()[:16]
+    return field_cache / key
+
+
+async def test_queries_and_field_tools_share_cache(backend, identity_cache):
     metadata = {"fields": [{
         "name": "status", "isQueryable": True, "isReadOnly": False,
         "isPicklist": True, "picklistValues": [{"value": 8, "label": "Complete"}],
@@ -229,10 +239,12 @@ async def test_queries_and_field_tools_share_cache(backend, field_cache):
     await EntityManager(backend).query("Tickets", Q(status=8))
     backend.get.assert_not_awaited()
     if os.name == "posix":
-        assert stat.S_IMODE(field_cache.stat().st_mode) == 0o700
-        assert stat.S_IMODE((field_cache / "Tickets.json").stat().st_mode) == 0o600
+        assert stat.S_IMODE(identity_cache.parent.stat().st_mode) == 0o700
+        assert stat.S_IMODE(identity_cache.stat().st_mode) == 0o700
+        assert stat.S_IMODE((identity_cache / "Tickets.json").stat().st_mode) == 0o600
 
 
+@pytest.mark.usefixtures("identity_cache")
 async def test_concurrent_catalogs_share_refresh(backend):
     async def fetch(_path):
         await asyncio.sleep(0)
@@ -247,15 +259,15 @@ async def test_concurrent_catalogs_share_refresh(backend):
 
 
 @pytest.mark.parametrize("cached", ["{BROKEN", '{"fetched_at": 1, "response": {"fields": []}}'])
-async def test_corrupt_or_old_cache_is_refetched(backend, field_cache, cached):
-    field_cache.mkdir()
-    (field_cache / "Tickets.json").write_text(cached, encoding="utf-8")
+async def test_corrupt_or_old_cache_is_refetched(backend, identity_cache, cached):
+    identity_cache.mkdir(parents=True)
+    (identity_cache / "Tickets.json").write_text(cached, encoding="utf-8")
     backend.get.return_value = {"fields": [{"name": "status"}]}
 
     await EntityManager(backend).query("Tickets", Q(status=8))
 
     backend.get.assert_awaited_once_with("Tickets/entityInformation/fields")
-    assert json.loads((field_cache / "Tickets.json").read_text())["response"] == backend.get.return_value
+    assert json.loads((identity_cache / "Tickets.json").read_text())["response"] == backend.get.return_value
 
 
 async def test_catalog_fetch_error_surfaces_and_is_retried(backend):

@@ -20,7 +20,6 @@ class TimeEntry(AutotaskModel):
     summaryNotes: str | None = None
     internalNotes: str | None = None
     roleID: int | None = None
-    type: int | None = None
     billingCodeID: int | None = None
     showOnInvoice: bool | None = None
     createDateTime: datetime | None = None
