@@ -327,12 +327,28 @@ def test_read_back_matches_udfs_by_name():
 
 
 def test_read_back_reports_changed_and_missing_udfs_by_name():
-    sent = [{"name": "Dev hours", "value": 45}, {"name": "Unknown", "value": None}]
+    sent = [{"name": "Dev hours", "value": 45}, {"name": "Unknown", "value": "x"}]
     returned = [{"name": "Dev hours", "value": None}]
 
     result = check_written_fields({"userDefinedFields": sent}, {"userDefinedFields": returned})
 
     assert result["did_not_stick"] == ["userDefinedFields.Dev hours", "userDefinedFields.Unknown"]
+
+
+def test_cleared_and_numeric_text_udfs_count_as_saved():
+    sent = [{"name": "Dev hours", "value": None}, {"name": "Rate", "value": "4.5e1"}]
+    returned = [{"name": "Rate", "value": "45.00"}]
+
+    assert "did_not_stick" not in check_written_fields(
+        {"userDefinedFields": sent}, {"userDefinedFields": returned}
+    )
+    assert "did_not_stick" not in check_written_fields({"userDefinedFields": sent[:1]}, {"id": 1})
+
+
+@pytest.mark.parametrize(("sent", "returned"), [("02134", "2134"), ("1.10", "1.1")])
+def test_numeric_looking_text_must_match_exactly(sent, returned):
+    result = check_written_fields({"postalCode": sent}, {"postalCode": returned})
+    assert result["did_not_stick"] == ["postalCode"]
 
 
 @pytest.mark.parametrize(
@@ -341,7 +357,7 @@ def test_read_back_reports_changed_and_missing_udfs_by_name():
         ("2026-12-31", "2026-12-31T00:00:00.000Z"),
         ("45.00", 45.0),
         (45.0, "45.00"),
-        ("4.5e1", "45.00"),
+        ("4.5e1", 45),
     ],
 )
 def test_read_back_normalizes_dates_and_numbers(sent, returned):

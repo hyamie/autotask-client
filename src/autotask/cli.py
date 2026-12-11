@@ -17,7 +17,12 @@ import click
 from autotask.client import AutotaskClient
 from autotask.config import AutotaskConfig
 from autotask.entities.manager import EntityManager
-from autotask.exceptions import AutotaskAPIError, AutotaskAuthError, AutotaskNotFoundError
+from autotask.exceptions import (
+    AutotaskAPIError,
+    AutotaskAuthError,
+    AutotaskError,
+    AutotaskNotFoundError,
+)
 from autotask.models import (
     Company,
     Project,
@@ -1323,4 +1328,7 @@ def _safe_cli() -> None:
         sys.exit(e.exit_code)
     except ValueError as e:
         click.echo(json.dumps({"error": "validation", "message": str(e)}), err=True)
+        sys.exit(1)
+    except AutotaskError as e:
+        click.echo(json.dumps({"error": "autotask", "message": str(e)}), err=True)
         sys.exit(1)

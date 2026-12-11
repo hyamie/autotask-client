@@ -314,13 +314,15 @@ def _udf_mismatches(sent: list[Any], returned: object) -> list[str] | None:
             return None
         if "value" not in udf:
             return None
-        key = name.casefold()
-        if key not in observed or not _same_value(udf["value"], observed[key]):
+        # Autotask leaves a UDF with no value out of the row, and returns every value as text.
+        if not _same_value(udf["value"], observed.get(name.casefold()), numeric_text=True):
             different.append(f"userDefinedFields.{name}")
     return different
 
 
-def _same_value(expected: Any, actual: Any) -> bool:
+def _same_value(expected: Any, actual: Any, *, numeric_text: bool = False) -> bool:
+    """Compare a sent value with the one read back. Two texts match as numbers only with
+    `numeric_text`: a postal code changed from 2134 to 02134 is a real change."""
     if isinstance(expected, dict) and isinstance(actual, dict):
         return expected.keys() == actual.keys() and all(
             _same_value(value, actual[key]) for key, value in expected.items()
@@ -332,7 +334,8 @@ def _same_value(expected: Any, actual: Any) -> bool:
     expected, actual = _normalize(expected), _normalize(actual)
     if isinstance(expected, bool) or isinstance(actual, bool):
         return expected is actual
-    if _is_number(expected) and _is_number(actual):
+    both_text = isinstance(expected, str) and isinstance(actual, str)
+    if (numeric_text or not both_text) and _is_number(expected) and _is_number(actual):
         try:
             return Decimal(str(expected)) == Decimal(str(actual))
         except InvalidOperation:

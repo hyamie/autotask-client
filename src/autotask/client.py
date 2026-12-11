@@ -332,6 +332,13 @@ class AutotaskClient:
                 f"Autotask said {detail or '(no detail)'}"
             )
 
+        if is_write and resp.status_code in (502, 504):
+            # The gateway lost the answer, not necessarily the write.
+            raise AutotaskWriteUncertainError(
+                f"{method} {path} got HTTP {resp.status_code} from the gateway. "
+                "The write may have landed. Read the record before retrying."
+            )
+
         if resp.status_code >= 400:
             body = resp.text
             truncated = body[:_MAX_ERROR_BODY_LEN] if len(body) > _MAX_ERROR_BODY_LEN else body

@@ -6,6 +6,7 @@ import os
 import stat
 from hashlib import sha256
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from fastmcp import Client
@@ -19,8 +20,8 @@ from autotask.query import Q
 
 
 @pytest.fixture
-def backend(mocker, monkeypatch):
-    client = mocker.AsyncMock(spec=AutotaskClient)
+def backend(monkeypatch):
+    client = AsyncMock(spec=AutotaskClient)
     client.query_all.return_value = []
     client.get.return_value = {"fields": []}
     monkeypatch.setattr(mcp_server, "_shared", EntityManager(client))

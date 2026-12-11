@@ -57,6 +57,13 @@ class PreparedWrite:
     parent_field: str | None = None
 
 
+def _collection_name(reference: str) -> str:
+    """The collection of a reference type: Department -> Departments, Country -> Countries."""
+    if reference.endswith("y") and reference[-2:-1] not in "aeiou":
+        return f"{reference[:-1]}ies"
+    return f"{reference}s"
+
+
 class EntityManager:
     """CRUD operations for Autotask entities.
 
@@ -212,7 +219,9 @@ class EntityManager:
                 or not reference
             ):
                 raise AutotaskFieldError(f"{catalog.entity} field {name!r} is not a reference")
-            entity, name_fields = _REFERENCE_NAMES.get(reference.casefold(), (f"{reference}s", ()))
+            entity, name_fields = _REFERENCE_NAMES.get(
+                reference.casefold(), (_collection_name(reference), ())
+            )
             _, source_fields = grouped.setdefault(entity, (name_fields, []))
             source_fields.append(name)
         for entity, (name_fields, source_fields) in grouped.items():

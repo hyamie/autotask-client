@@ -157,6 +157,28 @@ async def test_write_transport_error_is_uncertain(
     assert len(httpx_mock.get_requests()) == 1
 
 
+@pytest.mark.parametrize("status_code", [502, 504])
+@pytest.mark.parametrize(
+    "path, error",
+    [("Tickets", AutotaskWriteUncertainError), ("Tickets/query", AutotaskAPIError)],
+)
+async def test_gateway_error_is_uncertain_for_writes_only(
+    httpx_mock: HTTPXMock,
+    config_with_url: AutotaskConfig,
+    status_code: int,
+    path: str,
+    error: type[Exception],
+) -> None:
+    httpx_mock.add_response(status_code=status_code, text="Bad gateway")
+
+    async with AutotaskClient(config_with_url) as client:
+        with pytest.raises(error) as exc_info:
+            await client.post(path, json={})
+
+    assert type(exc_info.value) is error
+    assert len(httpx_mock.get_requests()) == 1
+
+
 @pytest.mark.parametrize("error", [httpx.ConnectTimeout, httpx.PoolTimeout])
 async def test_pre_send_timeout_is_a_transport_error(
     httpx_mock: HTTPXMock, config_with_url: AutotaskConfig, error: type[httpx.TransportError]

@@ -28,6 +28,7 @@ def reads(monkeypatch, tmp_path):
         {"name": "creatorResourceID", "isReference": True, "referenceEntityType": "Resource"},
         {"name": "departmentID", "isReference": True, "referenceEntityType": "Department"},
         {"name": "assetID", "isReference": True, "referenceEntityType": "Asset"},
+        {"name": "countryID", "isReference": True, "referenceEntityType": "Country"},
     ]
     tickets = [
         {"id": 1, "status": 1, "assignedResourceID": 7, "userDefinedFields": []},
@@ -39,6 +40,8 @@ def reads(monkeypatch, tmp_path):
         if path.casefold() == "tickets/entityinformation/fields":
             return {"fields": fields}
         if path == "Departments/entityInformation/fields":
+            return {"fields": [{"name": "name"}]}
+        if path == "Countries/entityInformation/fields":
             return {"fields": [{"name": "name"}]}
         if path == "Assets/entityInformation/fields":
             return {"fields": [{"name": "assetTag"}]}
@@ -52,6 +55,8 @@ def reads(monkeypatch, tmp_path):
             assert include_fields == ["id", "name"]
             assert filters == [{"field": "id", "op": "in", "value": [10]}]
             return [{"id": 10, "name": "Support"}]
+        if entity == "Countries":
+            return [{"id": 237, "name": "United States"}]
         assert entity == "Resources"
         assert include_fields == ["id", "firstName", "lastName"]
         assert len(filters) == 1
@@ -172,6 +177,13 @@ async def test_invalid_expansion_stops_after_source_metadata(reads, field, tool)
     assert field in result["error"]
     client.get.assert_awaited_once()
     client.query_all.assert_not_awaited()
+
+
+async def test_expansion_names_a_collection_ending_in_ies(reads):
+    _, _, tickets = reads
+    tickets[:] = [{"countryID": 237}]
+    result = await call_tool("autotask_query", include_fields=["countryID"], expand=["countryID"])
+    assert result[0]["countryID_name"] == "United States"
 
 
 async def test_unmapped_references_require_a_name_field(reads):
