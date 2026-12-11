@@ -28,8 +28,12 @@ class AutotaskFieldError(AutotaskError):
     """Field validation or parent field resolution failed for an entity."""
 
 
+class AutotaskJSONEncodingError(AutotaskValidationError):
+    """Write fields could not be encoded as JSON before sending."""
+
+
 class AutotaskWriteUncertainError(AutotaskError):
-    """A write timed out while waiting for a response and may have been applied."""
+    """A write may have been applied, but its outcome could not be confirmed."""
 
 
 class AutotaskAPIError(AutotaskError):

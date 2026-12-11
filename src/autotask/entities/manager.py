@@ -12,11 +12,14 @@ from dataclasses import dataclass
 from time import monotonic
 from typing import Any
 
-from autotask.client import AutotaskClient
+import httpx
+
+from autotask.client import AutotaskClient, _write_transport_error
 from autotask.entity_paths import WriteRouteError, child_routes, write_path
 from autotask.exceptions import (
     AutotaskError,
     AutotaskFieldError,
+    AutotaskJSONEncodingError,
     AutotaskNotFoundError,
     AutotaskWriteUncertainError,
 )
@@ -384,7 +387,10 @@ class EntityManager:
                 parent_entity=parent_entity,
             )
         # Check the same JSON encoding httpx uses, including finite numbers and valid UTF-8.
-        json.dumps(write.body, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        try:
+            json.dumps(write.body, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError) as e:
+            raise AutotaskJSONEncodingError(f"Field values cannot be sent as JSON: {e}") from e
         return write
 
     async def _prepare_model_write(
@@ -456,16 +462,21 @@ class EntityManager:
 
     async def _send_write(self, write: PreparedWrite) -> dict[str, Any]:
         path = write.path
-        if write.entity_id is None:
-            assert path is not None
-            return await self._client.post(path, json=write.body)
         if path is None:
-            assert write.parent_field is not None
+            assert write.entity_id is not None and write.parent_field is not None
             parent_id = await self._parent_of(write.entity, write.entity_id, write.parent_field)
             path = write_path(
                 write.entity, "PATCH", parent_id=parent_id, parent_entity=write.parent_entity
             )
-        return await self._client.patch(path, json=write.body)
+        try:
+            if write.entity_id is None:
+                return await self._client.post(path, json=write.body)
+            return await self._client.patch(path, json=write.body)
+        except httpx.TransportError as exc:
+            method = "POST" if write.entity_id is None else "PATCH"
+            if (error := _write_transport_error(method, path, exc)) is not None:
+                raise error from exc
+            raise
 
     async def write_and_read(self, write: PreparedWrite) -> dict[str, Any]:
         """Send the prepared write and fetch the persisted record by ID."""

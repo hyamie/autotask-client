@@ -134,6 +134,59 @@ async def test_write_read_timeout_is_uncertain_and_does_not_retry(
 
 
 @pytest.mark.parametrize(
+    "method, error",
+    [
+        ("POST", httpx.RemoteProtocolError),
+        ("PATCH", httpx.ReadError),
+        ("PUT", httpx.WriteError),
+        ("DELETE", httpx.WriteTimeout),
+    ],
+)
+async def test_write_transport_error_is_uncertain(
+    httpx_mock: HTTPXMock,
+    config_with_url: AutotaskConfig,
+    method: str,
+    error: type[httpx.TransportError],
+) -> None:
+    httpx_mock.add_exception(error("Connection dropped"), method=method)
+
+    async with AutotaskClient(config_with_url) as client:
+        with pytest.raises(AutotaskWriteUncertainError, match="write may have landed"):
+            await client._request(method, "Tickets")
+
+    assert len(httpx_mock.get_requests()) == 1
+
+
+@pytest.mark.parametrize("error", [httpx.ConnectTimeout, httpx.PoolTimeout])
+async def test_pre_send_timeout_is_a_transport_error(
+    httpx_mock: HTTPXMock, config_with_url: AutotaskConfig, error: type[httpx.TransportError]
+) -> None:
+    httpx_mock.add_exception(error("No connection"), method="POST")
+
+    async with AutotaskClient(config_with_url) as client:
+        with pytest.raises(error):
+            await client.post("Tickets", json={"title": "Travel"})
+
+
+@pytest.mark.parametrize(
+    "path, error",
+    [
+        ("Tickets", AutotaskWriteUncertainError),
+        ("Tickets/query", json.JSONDecodeError),
+        ("Tickets/query/count", json.JSONDecodeError),
+    ],
+)
+async def test_success_with_non_json_body_is_uncertain_for_writes(
+    httpx_mock: HTTPXMock, config_with_url: AutotaskConfig, path: str, error: type[Exception]
+) -> None:
+    httpx_mock.add_response(status_code=200, text="<html>unexpected response</html>", method="POST")
+
+    async with AutotaskClient(config_with_url) as client:
+        with pytest.raises(error):
+            await client.post(path, json={})
+
+
+@pytest.mark.parametrize(
     "method, path, error",
     [
         ("get", "Tickets/5", httpx.ReadTimeout),

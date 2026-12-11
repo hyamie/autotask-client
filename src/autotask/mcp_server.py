@@ -232,13 +232,13 @@ async def _write_one(
             entity, fields, entity_id=entity_id, parent_id=parent_id, parent_entity=parent_entity
         )
         row = await em.write_and_read(write)
+        verification = check_written_fields(write.body, row)
+        verification.pop("now", None)
+        return json.dumps({**row, **verification}, indent=2, default=str)
     except AutotaskWriteUncertainError as e:
         return json.dumps({"error": str(e), "uncertain": True})
     except Exception as e:
         return _error(failure_text(e))
-    verification = check_written_fields(write.body, row)
-    verification.pop("now", None)
-    return json.dumps({**row, **verification}, indent=2, default=str)
 
 
 @mcp.tool
@@ -343,9 +343,10 @@ async def autotask_batch(operations: list[dict[str, Any]]) -> str:
 
     Each operation has op (create or update), entity, and a fields object. An update needs id.
     Supply parent_id for a child and parent_entity when the parent route is ambiguous.
-    Name a create with ref, for example "t1". A later operation can use "$t1" as id, parent_id,
-    or any top-level field value to use the created record's ID. Strings beginning with $ in
-    those positions refer to earlier creates.
+    Name a create with ref, for example "t1". Ref names start with an ASCII letter or underscore
+    and contain only ASCII letters, digits and underscores. A later operation can use "$t1"
+    as id, parent_id, or a top-level field value. An id reference must target a create of the
+    same entity. Nested field values cannot reference a create.
 
     Preflight checks every operation before the first write. Execution stops after three
     consecutive failures or immediately after an uncertain write. An operation that needs the
@@ -355,8 +356,8 @@ async def autotask_batch(operations: list[dict[str, Any]]) -> str:
 
     Returns a result per operation in input order. A confirmed write has ok set to true, its
     id, and either the read-back values in now or a read_back_error. did_not_stick lists fields
-    with different values and not_returned lists fields omitted by Autotask. An uncertain
-    outcome has uncertain set to true.
+    with different values, using userDefinedFields.<name> for UDFs. not_returned lists fields
+    omitted by Autotask. An uncertain outcome has uncertain set to true.
     """
     try:
         parsed = parse_operations(operations)

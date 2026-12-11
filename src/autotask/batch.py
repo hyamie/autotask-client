@@ -16,9 +16,10 @@ from autotask.exceptions import AutotaskError, AutotaskWriteUncertainError
 _MAX_BATCH = 50
 _STOP_AFTER_FAILURES = 3
 _ENTITY_NAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9]{1,60}")
+_REF_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _UPDATE_KEYS = frozenset({"id", "fields", "parent_id"})
 _OPERATION_KEYS = _UPDATE_KEYS | {"op", "entity", "parent_entity", "ref"}
-_TIMESTAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt ]")
+_TIMESTAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:$|[Tt ])")
 _NUMBER_RE = re.compile(r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 
 
@@ -36,7 +37,9 @@ def positive_id(value: object) -> TypeGuard[int]:
 
 def _ref_name(value: object) -> str | None:
     if isinstance(value, str) and value.startswith("$"):
-        return value[1:]
+        name = value[1:]
+        if _REF_NAME_RE.fullmatch(name):
+            return name
     return None
 
 
@@ -107,8 +110,11 @@ def _parse_item(item: object, earlier_refs: dict[str, int]) -> WriteOperation:
 
     ref = item.get("ref")
     if "ref" in item:
-        if op != "create" or not isinstance(ref, str) or not ref:
-            raise BatchValidationError("ref must be a non-empty string on a create")
+        if op != "create" or not isinstance(ref, str) or not _REF_NAME_RE.fullmatch(ref):
+            raise BatchValidationError(
+                "ref must be an identifier on a create, using ASCII letters, digits and "
+                "underscores and starting with a letter or underscore"
+            )
         if ref in earlier_refs:
             raise BatchValidationError(f"ref {ref!r} is already used by item {earlier_refs[ref]}")
     fields = _fields(item.get("fields"))
@@ -124,17 +130,44 @@ def _parse_item(item: object, earlier_refs: dict[str, int]) -> WriteOperation:
 
 
 def parse_operations(operations: object) -> list[WriteOperation]:
-    parsed = []
+    parsed: list[WriteOperation] = []
     earlier_refs: dict[str, int] = {}
     for number, item in enumerate(_items(operations, "operations"), start=1):
         try:
             operation = _parse_item(item, earlier_refs)
         except BatchValidationError as e:
             raise BatchValidationError(f"item {number} {e}") from e
+        if (name := _ref_name(operation.entity_id)) is not None:
+            source_number = earlier_refs[name]
+            source_entity = parsed[source_number - 1].entity
+            if source_entity.casefold() != operation.entity.casefold():
+                raise BatchValidationError(
+                    f"item {number} id ${name} refers to {source_entity} created by item "
+                    f"{source_number}. Expected {operation.entity}."
+                )
         parsed.append(operation)
         if operation.ref is not None:
             earlier_refs[operation.ref] = number
+
+    if earlier_refs:
+        for number, operation in enumerate(parsed, start=1):
+            if (name := _nested_ref(operation.fields, earlier_refs)) is not None:
+                raise BatchValidationError(f"item {number} uses ${name} in a nested field value")
     return parsed
+
+
+def _nested_ref(fields: dict[str, Any], refs: dict[str, int]) -> str | None:
+    pending = [(value, False) for value in fields.values()]
+    visited: set[int] = set()
+    while pending:
+        value, nested = pending.pop()
+        if nested and (name := _ref_name(value)) is not None and name in refs:
+            return name
+        if isinstance(value, (dict, list, tuple)) and id(value) not in visited:
+            visited.add(id(value))
+            children = value.values() if isinstance(value, dict) else value
+            pending.extend((child, True) for child in children)
+    return None
 
 
 def parse_updates(entity: str, updates: object, parent_entity: str | None) -> list[WriteOperation]:
@@ -167,8 +200,6 @@ def failure_text(error: Exception) -> str:
         return f"Field validation failed: {error.errors(include_url=False)}"
     if isinstance(error, AutotaskError):
         return str(error)
-    if isinstance(error, (ValueError, TypeError)):
-        return f"Field values cannot be sent as JSON: {error}"
     return "Internal error"
 
 
@@ -190,9 +221,10 @@ async def run_batch(
 
     results: list[dict[str, Any]] = []
     ids: dict[str, int] = {}
+    unsuccessful: dict[int, str] = {}
     failures_in_a_row = 0
     stop: str | None = None
-    for operation, write in zip(operations, prepared, strict=True):
+    for number, (operation, write) in enumerate(zip(operations, prepared, strict=True), start=1):
         entity_id = operation.entity_id
         if isinstance(entity_id, str):
             entity_id = ids.get(entity_id[1:])
@@ -200,10 +232,14 @@ async def run_batch(
         results.append(result)
         failed_item = next((n for ref, n in operation.dependencies.items() if ref not in ids), None)
         if failed_item is not None:
-            result["error"] = f"not run: depends on failed item {failed_item}"
+            result["error"] = (
+                f"not run: depends on item {failed_item}, which {unsuccessful[failed_item]}"
+            )
+            unsuccessful[number] = "did not run"
             continue
         if stop is not None:
             result["error"] = f"not run: {stop}"
+            unsuccessful[number] = "did not run"
             continue
 
         try:
@@ -212,9 +248,11 @@ async def run_batch(
             row = await manager.write_and_read(write)
         except AutotaskWriteUncertainError as e:
             result.update(error=str(e), uncertain=True)
+            unsuccessful[number] = "may have been written (uncertain)"
             stop = "the batch stopped after an uncertain write"
         except Exception as e:  # noqa: BLE001 - failures are reported per item
             result["error"] = failure_text(e)
+            unsuccessful[number] = "failed"
             failures_in_a_row += 1
             if failures_in_a_row == _STOP_AFTER_FAILURES:
                 stop = f"the batch stopped after {_STOP_AFTER_FAILURES} failures in a row"
@@ -239,11 +277,16 @@ def check_written_fields(sent: dict[str, Any], row: dict[str, Any]) -> dict[str,
         key = name.casefold()
         if key == "id":
             continue
-        if key not in observed:
+        if key in observed:
+            now[name] = observed[key]
+        else:
             missing.append(name)
-            continue
-        now[name] = observed[key]
-        if not _same_value(expected, now[name]):
+        if key == "userdefinedfields" and isinstance(expected, list):
+            udf_mismatches = _udf_mismatches(expected, observed.get(key))
+            if udf_mismatches is not None:
+                different.extend(udf_mismatches)
+                continue
+        if key in observed and not _same_value(expected, now[name]):
             different.append(name)
 
     result: dict[str, Any] = {"now": now}
@@ -252,6 +295,26 @@ def check_written_fields(sent: dict[str, Any], row: dict[str, Any]) -> dict[str,
     if missing:
         result["not_returned"] = missing
     return result
+
+
+def _udf_mismatches(sent: list[Any], returned: object) -> list[str] | None:
+    observed = {}
+    if isinstance(returned, list):
+        observed = {
+            udf["name"].casefold(): udf["value"]
+            for udf in returned
+            if isinstance(udf, dict) and isinstance(udf.get("name"), str) and "value" in udf
+        }
+    different = []
+    for udf in sent:
+        if not isinstance(udf, dict) or not isinstance(name := udf.get("name"), str):
+            return None
+        if "value" not in udf:
+            return None
+        key = name.casefold()
+        if key not in observed or not _same_value(udf["value"], observed[key]):
+            different.append(f"userDefinedFields.{name}")
+    return different
 
 
 def _same_value(expected: Any, actual: Any) -> bool:
@@ -266,14 +329,18 @@ def _same_value(expected: Any, actual: Any) -> bool:
     expected, actual = _normalize(expected), _normalize(actual)
     if isinstance(expected, bool) or isinstance(actual, bool):
         return expected is actual
-    if isinstance(expected, str) and isinstance(actual, int):
-        expected, actual = actual, expected
-    if isinstance(expected, int) and isinstance(actual, str) and _NUMBER_RE.fullmatch(actual):
+    if _is_number(expected) and _is_number(actual):
         try:
-            return Decimal(actual) == expected
+            return Decimal(str(expected)) == Decimal(str(actual))
         except InvalidOperation:
             return False
     return bool(expected == actual)
+
+
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) or (
+        isinstance(value, str) and _NUMBER_RE.fullmatch(value) is not None
+    )
 
 
 def _normalize(value: Any) -> Any:

@@ -48,6 +48,21 @@ _MAX_ERROR_BODY_LEN = 500
 _MAX_PAGE_SIZE = 500
 
 
+def _write_transport_error(
+    method: str, path: str, error: httpx.TransportError
+) -> AutotaskWriteUncertainError | None:
+    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)):
+        return None
+    detail = (
+        "timed out waiting for Autotask"
+        if isinstance(error, httpx.ReadTimeout)
+        else f"failed during transport ({type(error).__name__})"
+    )
+    return AutotaskWriteUncertainError(
+        f"{method} {path} {detail}. The write may have landed. Read the record before retrying."
+    )
+
+
 class AutotaskClient:
     """Async HTTP client for the Autotask REST API.
 
@@ -233,17 +248,15 @@ class AutotaskClient:
 
         async with self._semaphore:
             url = f"{self.base_url}/{path.lstrip('/')}"
+            is_write = method in ("PATCH", "PUT", "DELETE") or (
+                method == "POST" and not urlparse(url).path.endswith(("/query", "/query/count"))
+            )
             try:
                 resp = await self._http.request(method, url, params=params, json=json)
-            except httpx.ReadTimeout as exc:
-                if method == "GET" or (
-                    method == "POST" and urlparse(url).path.endswith(("/query", "/query/count"))
-                ):
-                    raise
-                raise AutotaskWriteUncertainError(
-                    f"{method} {path} timed out waiting for Autotask. The write may have landed. "
-                    "Read the record before retrying."
-                ) from exc
+            except httpx.TransportError as exc:
+                if is_write and (error := _write_transport_error(method, path, exc)) is not None:
+                    raise error from exc
+                raise
 
         self._update_rate_limit_from_response(resp)
 
@@ -275,7 +288,15 @@ class AutotaskClient:
                 response_body=truncated,
             )
 
-        return resp.json()  # type: ignore[no-any-return]
+        try:
+            return resp.json()  # type: ignore[no-any-return]
+        except ValueError as exc:
+            if is_write and resp.is_success:
+                raise AutotaskWriteUncertainError(
+                    f"{method} {path} returned HTTP {resp.status_code} with a non-JSON body. "
+                    "The write may have landed. Read the record before retrying."
+                ) from exc
+            raise
 
     def _update_rate_limit_from_response(self, resp: httpx.Response) -> None:
         """Parse rate limit info from response headers and update the limiter."""
