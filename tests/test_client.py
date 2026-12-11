@@ -1,14 +1,22 @@
 """Tests for core HTTP client."""
 
 import json
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from pytest_httpx import HTTPXMock
 
 import autotask.client as client_module
 from autotask.client import AutotaskClient
 from autotask.config import AutotaskConfig
-from autotask.exceptions import AutotaskAPIError, AutotaskAuthError, AutotaskRateLimitError
+from autotask.entities.manager import EntityManager
+from autotask.exceptions import (
+    AutotaskAPIError,
+    AutotaskAuthError,
+    AutotaskRateLimitError,
+    AutotaskWriteUncertainError,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -108,6 +116,48 @@ async def test_post_request(httpx_mock: HTTPXMock, config_with_url: AutotaskConf
 
 
 # --- Error Handling ---
+
+
+@pytest.mark.parametrize("method, path", [("post", "Tickets"), ("patch", "Tickets")])
+async def test_write_read_timeout_is_uncertain_and_does_not_retry(
+    httpx_mock: HTTPXMock, config_with_url: AutotaskConfig, method: str, path: str
+) -> None:
+    httpx_mock.add_exception(httpx.ReadTimeout("Autotask did not respond"), method=method.upper())
+
+    async with AutotaskClient(config_with_url) as client:
+        with pytest.raises(AutotaskWriteUncertainError, match="write may have landed") as exc_info:
+            await getattr(client, method)(path, json={"title": "T"})
+
+    assert "Read the record before retrying" in str(exc_info.value)
+    assert isinstance(exc_info.value.__cause__, httpx.ReadTimeout)
+    assert len(httpx_mock.get_requests()) == 1
+
+
+@pytest.mark.parametrize(
+    "method, path, error",
+    [
+        ("get", "Tickets/5", httpx.ReadTimeout),
+        ("post", "Tickets/query", httpx.ReadTimeout),
+        ("post", "Tickets/query/count", httpx.ReadTimeout),
+        ("post", "Tickets", httpx.ConnectError),
+    ],
+)
+async def test_request_retries_transient_errors(
+    httpx_mock: HTTPXMock,
+    config_with_url: AutotaskConfig,
+    method: str,
+    path: str,
+    error: type[httpx.RequestError],
+) -> None:
+    httpx_mock.add_exception(error("temporary failure"), method=method.upper())
+    httpx_mock.add_response(method=method.upper(), json={"id": 5})
+
+    with patch.object(AutotaskClient._request.retry, "sleep", new_callable=AsyncMock) as sleep:
+        async with AutotaskClient(config_with_url) as client:
+            assert await getattr(client, method)(path) == {"id": 5}
+
+    sleep.assert_awaited_once()
+    assert len(httpx_mock.get_requests()) == 2
 
 
 async def test_auth_error_on_500_with_auth_message(
@@ -212,3 +262,50 @@ async def test_include_fields_always_asks_for_id(
     assert rows == [{"id": 1, "status": 8}]
     sent = json.loads(httpx_mock.get_requests()[0].content)
     assert sent["IncludeFields"] == ["id", "status"]
+
+
+# --- PATCH Serialization ---
+
+
+async def test_raw_update_sends_explicit_null(
+    httpx_mock: HTTPXMock, config_with_url: AutotaskConfig
+) -> None:
+    async with AutotaskClient(config_with_url) as client:
+        httpx_mock.add_response(
+            method="GET",
+            url=f"{client.base_url}/Tickets/entityInformation",
+            json={"info": {"canUpdate": True}},
+        )
+        httpx_mock.add_response(
+            method="PATCH", url=f"{client.base_url}/Tickets", json={"itemId": 5}
+        )
+        httpx_mock.add_response(
+            method="POST",
+            url=f"{client.base_url}/Tickets/query",
+            json={"items": [{"id": 5, "contactID": None}]},
+        )
+
+        result = await EntityManager(client).update_raw("Tickets", 5, {"contactID": None})
+
+    assert result == {"id": 5, "contactID": None}
+    request = httpx_mock.get_request(method="PATCH")
+    assert request is not None
+    assert json.loads(request.content) == {"id": 5, "contactID": None}
+
+
+async def test_modeled_mcp_update_sends_explicit_null(
+    httpx_mock: HTTPXMock, config_with_url: AutotaskConfig
+) -> None:
+    from autotask.mcp_server import autotask_update
+
+    async with AutotaskClient(config_with_url) as client:
+        httpx_mock.add_response(
+            method="PATCH", url=f"{client.base_url}/Tickets", json={"itemId": 5}
+        )
+        with patch("autotask.mcp_server._get_manager", return_value=EntityManager(client)):
+            result = await autotask_update("Tickets", 5, {"contactID": None})
+
+    assert "error" not in json.loads(result)
+    request = httpx_mock.get_request(method="PATCH")
+    assert request is not None
+    assert json.loads(request.content) == {"id": 5, "contactID": None}

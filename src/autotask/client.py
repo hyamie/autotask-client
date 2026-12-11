@@ -28,6 +28,7 @@ from autotask.exceptions import (
     AutotaskAuthError,
     AutotaskNotFoundError,
     AutotaskRateLimitError,
+    AutotaskWriteUncertainError,
 )
 from autotask.rate_limiter import RateLimiter
 
@@ -232,7 +233,17 @@ class AutotaskClient:
 
         async with self._semaphore:
             url = f"{self.base_url}/{path.lstrip('/')}"
-            resp = await self._http.request(method, url, params=params, json=json)
+            try:
+                resp = await self._http.request(method, url, params=params, json=json)
+            except httpx.ReadTimeout as exc:
+                if method == "GET" or (
+                    method == "POST" and urlparse(url).path.endswith(("/query", "/query/count"))
+                ):
+                    raise
+                raise AutotaskWriteUncertainError(
+                    f"{method} {path} timed out waiting for Autotask. The write may have landed. "
+                    "Read the record before retrying."
+                ) from exc
 
         self._update_rate_limit_from_response(resp)
 

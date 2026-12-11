@@ -102,9 +102,8 @@ def _resolve_entity(entity: str) -> type[AutotaskModel] | str:
 def _parse_filters(filters: dict[str, Any] | str) -> list[Q]:
     if not filters:
         return []
-    if isinstance(filters, str):
-        filters = json.loads(filters)
-    return [Q(**{k: v}) for k, v in filters.items()]
+    parsed: dict[str, Any] = json.loads(filters) if isinstance(filters, str) else filters
+    return [Q(**{k: v}) for k, v in parsed.items()]
 
 
 def _serialize(data: Any) -> Any:

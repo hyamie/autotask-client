@@ -24,6 +24,10 @@ class AutotaskValidationError(AutotaskError):
     """Request validation failed (missing fields, invalid values, etc.)."""
 
 
+class AutotaskWriteUncertainError(AutotaskError):
+    """A write timed out while waiting for a response and may have been applied."""
+
+
 class AutotaskAPIError(AutotaskError):
     """Generic API error with status code and response details."""
 
