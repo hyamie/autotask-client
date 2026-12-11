@@ -4,22 +4,17 @@ import asyncio
 import json
 import os
 import stat
+from types import SimpleNamespace
 
 import pytest
 from fastmcp import Client
 
+import autotask.entities.manager as manager_module
 from autotask import mcp_server
 from autotask.client import AutotaskClient
 from autotask.entities.manager import EntityManager
 from autotask.exceptions import AutotaskAPIError, AutotaskFieldError
 from autotask.query import Q
-
-
-@pytest.fixture(autouse=True)
-def field_cache(tmp_path, monkeypatch):
-    directory = tmp_path / "fields"
-    monkeypatch.setenv("AUTOTASK_CACHE_DIR", str(directory))
-    return directory
 
 
 @pytest.fixture
@@ -91,6 +86,30 @@ async def test_parent_reference_must_be_unambiguous(backend):
     backend.query_all.assert_not_awaited()
 
 
+async def test_unmodeled_child_requires_parent_selection(backend, monkeypatch):
+    routes = [SimpleNamespace(parent="Companies"), SimpleNamespace(parent="ConfigurationItems")]
+    monkeypatch.setattr(manager_module, "child_routes", lambda _entity: routes)
+    backend.get.return_value = {
+        "fields": [
+            {"name": "companyID", "isReference": True, "referenceEntityType": "Company"},
+            {"name": "itemID", "isReference": True, "referenceEntityType": "ConfigurationItem"},
+        ]
+    }
+    arguments = {"entity": "ExampleChildren", "parent_id": 12}
+
+    result = await call_tool("autotask_query", **arguments)
+    assert "Companies, ConfigurationItems" in result["error"]
+    backend.query_all.assert_not_awaited()
+
+    assert await call_tool("autotask_query", parent_entity="companies", **arguments) == []
+    backend.query_all.assert_awaited_once_with(
+        "ExampleChildren",
+        [{"field": "companyID", "op": "eq", "value": 12}],
+        max_records=50,
+        include_fields=None,
+    )
+
+
 @pytest.mark.parametrize(
     "arguments", [{"filters": {"sortOrder": 2}}, {"include_fields": ["sortOrder"]}]
 )
@@ -151,15 +170,30 @@ async def test_filter_copy_keeps_udfs_and_leaves_q_reusable(backend):
         ]}),
     ],
 )
-async def test_unknown_write_fields_fail_before_any_write(backend, tool, arguments):
+@pytest.mark.parametrize("entity", ["Tickets", "Opportunities"])
+async def test_unknown_write_fields_fail_before_any_write(backend, entity, tool, arguments):
     backend.get.return_value = {"fields": [{"name": "title"}, {"name": "status"}]}
 
-    result = await call_tool(tool, entity="Tickets", **arguments)
+    result = await call_tool(tool, entity=entity, **arguments)
 
     for name in ("titel", "title", "statuz", "status"):
         assert name in result["error"]
     backend.post.assert_not_awaited()
     backend.patch.assert_not_awaited()
+
+
+async def test_modeled_write_preserves_udfs(backend):
+    backend.patch.return_value = {"itemId": 1}
+    udf_values = [{"name": "Custom Status", "value": "Open"}]
+
+    result = await call_tool(
+        "autotask_update", entity="Tickets", id=1, fields={"USERDEFINEDFIELDS": udf_values}
+    )
+
+    assert "error" not in result
+    backend.patch.assert_awaited_once_with(
+        "Tickets", json={"id": 1, "userDefinedFields": udf_values}
+    )
 
 
 async def test_batch_update_canonicalizes_fields(backend):

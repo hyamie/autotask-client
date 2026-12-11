@@ -34,8 +34,8 @@ Autotask PSA REST API tools. Important behavioral notes:
   Supply parent_entity when an unmodeled child has more than one possible parent.
 - Filters use field=value with optional __op suffix: status=8, id__gt=100, title__contains=server.
 - Supported operators: eq, noteq, gt, gte, lt, lte, beginsWith, endsWith, contains, in, notIn.
-- Field names are case-insensitive. Unknown names are refused with suggestions, and filters
-  must use queryable fields. Use autotask_field_info to inspect an entity's fields.
+- Filter, projection, and write field names are case-insensitive. Unknown names are refused
+  with suggestions. Filters must use queryable fields. Use autotask_field_info to inspect fields.
 - Updates use PATCH (partial) — only specified fields change; unspecified fields are untouched.
 - Max 500 records per query page; pagination is automatic.
 - Rows are large (tickets carry full descriptions). Pass include_fields to autotask_query and
@@ -149,7 +149,11 @@ async def autotask_query(
         target = _resolve_entity(entity)
         q_filters = _parse_filters(filters)
         results = await em.query(
-            target, *q_filters, parent_id=parent_id, max_records=limit, fields=include_fields,
+            target,
+            *q_filters,
+            parent_id=parent_id,
+            max_records=limit,
+            fields=include_fields,
             parent_entity=parent_entity,
         )
         return json.dumps(_serialize(results), default=str)
@@ -306,10 +310,9 @@ async def autotask_update_many(
     parent_entity: str | None = None,
 ) -> str:
     """Apply a listed set of PATCH updates to one entity type in one call, so one approval
-    covers exactly these changes. Every item's shape, and for a modeled entity its field
-    values, is checked before anything is written; then the updates run one at a time. One
-    that fails is reported and the rest still run, unless 3 fail in a row: then the batch
-    stops and the rest are reported as not run.
+    covers exactly these changes. The tool checks every item's shape and field names, plus
+    field values for modeled entities, before writing. It then applies updates one at a time.
+    After 3 consecutive failures, the remaining updates are reported as not run.
 
     Args:
         entity: Entity type name (e.g., Opportunities, Tickets).

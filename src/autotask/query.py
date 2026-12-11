@@ -81,5 +81,5 @@ class Q:
         return combined
 
     def to_filter(self) -> list[dict[str, Any]]:
-        """Copy the Autotask API filter clauses for request preparation."""
+        """Return clause copies so each request can normalize field names independently."""
         return [clause.copy() for clause in self._filters]

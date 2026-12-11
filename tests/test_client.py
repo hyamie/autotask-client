@@ -264,6 +264,27 @@ async def test_include_fields_always_asks_for_id(
     assert sent["IncludeFields"] == ["id", "status"]
 
 
+async def test_mcp_child_query_posts_parent_filter_to_flat_endpoint(
+    httpx_mock: HTTPXMock, config_with_url: AutotaskConfig
+) -> None:
+    from autotask.mcp_server import autotask_query
+
+    async with AutotaskClient(config_with_url) as client:
+        httpx_mock.add_response(
+            method="GET",
+            url=f"{client.base_url}/TicketNotes/entityInformation/fields",
+            json={"fields": [{"name": "ticketID", "isQueryable": True}]},
+        )
+        httpx_mock.add_response(
+            method="POST",
+            url=f"{client.base_url}/TicketNotes/query",
+            match_json={"filter": [{"field": "ticketID", "op": "eq", "value": 56757}]},
+            json={"items": []},
+        )
+        with patch("autotask.mcp_server._get_manager", return_value=EntityManager(client)):
+            assert json.loads(await autotask_query("TicketNotes", {}, parent_id=56757)) == []
+
+
 # --- PATCH Serialization ---
 
 
@@ -271,6 +292,11 @@ async def test_raw_update_sends_explicit_null(
     httpx_mock: HTTPXMock, config_with_url: AutotaskConfig
 ) -> None:
     async with AutotaskClient(config_with_url) as client:
+        httpx_mock.add_response(
+            method="GET",
+            url=f"{client.base_url}/Tickets/entityInformation/fields",
+            json={"fields": [{"name": "contactID"}]},
+        )
         httpx_mock.add_response(
             method="GET",
             url=f"{client.base_url}/Tickets/entityInformation",
@@ -285,7 +311,7 @@ async def test_raw_update_sends_explicit_null(
             json={"items": [{"id": 5, "contactID": None}]},
         )
 
-        result = await EntityManager(client).update_raw("Tickets", 5, {"contactID": None})
+        result = await EntityManager(client).update_raw("Tickets", 5, {"CONTACTID": None})
 
     assert result == {"id": 5, "contactID": None}
     request = httpx_mock.get_request(method="PATCH")
@@ -300,10 +326,15 @@ async def test_modeled_mcp_update_sends_explicit_null(
 
     async with AutotaskClient(config_with_url) as client:
         httpx_mock.add_response(
+            method="GET",
+            url=f"{client.base_url}/Tickets/entityInformation/fields",
+            json={"fields": [{"name": "contactID"}]},
+        )
+        httpx_mock.add_response(
             method="PATCH", url=f"{client.base_url}/Tickets", json={"itemId": 5}
         )
         with patch("autotask.mcp_server._get_manager", return_value=EntityManager(client)):
-            result = await autotask_update("Tickets", 5, {"contactID": None})
+            result = await autotask_update("Tickets", 5, {"CONTACTID": None})
 
     assert "error" not in json.loads(result)
     request = httpx_mock.get_request(method="PATCH")

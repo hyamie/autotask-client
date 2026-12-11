@@ -55,8 +55,9 @@ class EntityFields:
                 canonical[name] = "id"
             elif (field := self.by_name.get(key)) is None:
                 matches = get_close_matches(key, self.by_name.keys() | {"id"}, n=3)
-                suggestions = [self.by_name[match]["name"] if match != "id" else "id"
-                               for match in matches]
+                suggestions = [
+                    self.by_name[match]["name"] if match != "id" else "id" for match in matches
+                ]
                 problem = f"Unknown field {name!r}."
                 if suggestions:
                     problem += f" Close matches are {', '.join(suggestions)}."
@@ -71,11 +72,11 @@ class EntityFields:
 
 
 class FieldCatalog:
-    """Cache one fields request per entity per 24 hours per machine.
+    """Make one fields request per entity per 24 hours per machine.
 
-    The cache is shared by processes using the same directory. Its default is
-    ~/.cache/autotask/fields, and AUTOTASK_CACHE_DIR can supply a different directory.
-    Failed requests and invalid responses are never cached.
+    Processes share a disk cache at ~/.cache/autotask/fields by default. Set
+    AUTOTASK_CACHE_DIR to use a different directory. Failed requests and invalid
+    responses are retried on the next call.
     """
 
     def __init__(
@@ -143,7 +144,8 @@ class FieldCatalog:
 
 
 def _fresh(fetched_at: float) -> bool:
-    return 0 <= time() - fetched_at < _TTL_SECONDS
+    now = time()
+    return now - _TTL_SECONDS < fetched_at <= now
 
 
 async def _lock(fd: int) -> None:

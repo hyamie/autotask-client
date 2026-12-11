@@ -6,6 +6,7 @@ for the ~200 entity types without hand-crafted models.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Any
 
 from autotask.client import AutotaskClient
@@ -50,7 +51,7 @@ class EntityManager:
         path = self._entity_path(entity_type)
         model_class = self._resolve_model(entity_type)
         if parent_id is not None or fields:
-            filters = [{"field": "id", "op": "eq", "value": entity_id}]
+            filters: list[dict[str, Any]] = [{"field": "id", "op": "eq", "value": entity_id}]
             include_fields = await self._prepare_query(
                 path, model_class, filters, fields, parent_id, parent_entity
             )
@@ -129,13 +130,19 @@ class EntityManager:
 
         entity = catalog.entity
         parents = sorted({route.parent for route in child_routes(entity)})
-        matches = [p for p in parents if parent_entity is None or p.lower() == parent_entity.lower()]
+        parent_key = parent_entity.casefold() if parent_entity is not None else None
+        matches = [
+            parent for parent in parents if parent_key is None or parent.casefold() == parent_key
+        ]
         if len(matches) != 1:
             options = ", ".join(parents) or "none"
-            raise AutotaskFieldError(f"{entity} needs one parent entity. Available parents: {options}")
+            requested = f" matching {parent_entity!r}" if parent_entity is not None else ""
+            raise AutotaskFieldError(
+                f"{entity} needs one parent entity{requested}. Available parents: {options}"
+            )
         parent = matches[0].casefold()
         singular = parent[:-3] + "y" if parent.endswith("ies") else parent.removesuffix("s")
-        candidates = [
+        candidates: list[str] = [
             field["name"]
             for field in catalog.by_name.values()
             if field.get("isReference") is True
@@ -155,7 +162,9 @@ class EntityManager:
     ) -> dict[str, Any]:
         """Validate field names and preserve the UDF payload for Autotask."""
         catalog = await self._field_catalog.get(entity_type)
-        names = catalog.canonical_names(name for name in fields if name.casefold() != "userdefinedfields")
+        names = catalog.canonical_names(
+            name for name in fields if name.casefold() != "userdefinedfields"
+        )
         return {names.get(name, "userDefinedFields"): value for name, value in fields.items()}
 
     async def create(
@@ -206,6 +215,8 @@ class EntityManager:
     async def _parent_of(self, cls: type[AutotaskModel], entity_id: int) -> int | None:
         field = cls._parent_id_field
         assert field is not None
+        catalog = await self._field_catalog.get(cls._entity_type)
+        field = catalog.canonical_names([field])[field]
         rows = await self._client.query_all(
             cls._entity_type,
             [{"field": "id", "op": "eq", "value": entity_id}],
@@ -324,8 +335,9 @@ class EntityManager:
     async def field_info(
         self, entity_type: type[AutotaskModel] | str
     ) -> dict[str, Any]:
-        """Get field definitions (types, required, picklists)."""
-        return (await self._field_catalog.get(self._entity_path(entity_type))).response
+        """Get a copy of the cached field definitions, including types and picklists."""
+        catalog = await self._field_catalog.get(self._entity_path(entity_type))
+        return deepcopy(catalog.response)
 
     async def _fetch_field_info(self, entity: str) -> dict[str, Any]:
         return await self._client.get(f"{entity}/entityInformation/fields")
@@ -333,21 +345,14 @@ class EntityManager:
     async def resolve_picklist(
         self, entity_type: type[AutotaskModel] | str, field_name: str
     ) -> dict[int, str]:
-        """Resolve a picklist field to {id: label} mapping.
-
-        Uses the field info endpoint to find picklist values for the given field.
-        """
-        info = await self.field_info(entity_type)
-        fields = info.get("fields", [])
-        for f in fields:
-            if f["name"].casefold() == field_name.casefold():
-                picklist_values = f.get("picklistValues", [])
-                return {
-                    int(pv["value"]): pv["label"]
-                    for pv in picklist_values
-                    if pv.get("value") is not None and pv.get("label") is not None
-                }
-        return {}
+        """Resolve a picklist field to an ID-to-label mapping using cached definitions."""
+        catalog = await self._field_catalog.get(self._entity_path(entity_type))
+        field = catalog.by_name.get(field_name.casefold(), {})
+        return {
+            int(value["value"]): value["label"]
+            for value in field.get("picklistValues") or ()
+            if value.get("value") is not None and value.get("label") is not None
+        }
 
     async def whoami(self) -> AutotaskModel | dict[str, Any]:
         """Get the authenticated user's Resource record."""
@@ -366,12 +371,7 @@ class EntityManager:
         entity_type: type[AutotaskModel] | str,
         parent_id: int | None = None,
     ) -> str:
-        """Build the API path for an entity type.
-
-        For child entities with parent_id, builds the parent-child URL
-        (e.g., Contracts/123/Services). Falls back to the flat entity path
-        when parent_id is not provided (works for queries).
-        """
+        """Build a flat entity path with optional parent routing for deletes."""
         if isinstance(entity_type, type) and issubclass(entity_type, AutotaskModel):
             if entity_type._parent_entity and parent_id is not None:
                 child = entity_type._child_path or entity_type._entity_type

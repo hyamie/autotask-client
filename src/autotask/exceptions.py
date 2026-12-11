@@ -25,7 +25,7 @@ class AutotaskValidationError(AutotaskError):
 
 
 class AutotaskFieldError(AutotaskError):
-    """An entity field is unknown or cannot be used in a filter."""
+    """Field validation or parent field resolution failed for an entity."""
 
 
 class AutotaskWriteUncertainError(AutotaskError):

@@ -7,13 +7,16 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autotask.entities.manager import EntityManager
 from autotask.mcp_server import _get_manager as _REAL_GET_MANAGER
 from autotask.models import Resource, Ticket
 
 
 @pytest.fixture
 def mock_manager():
-    return AsyncMock()
+    manager = AsyncMock(spec=EntityManager)
+    manager.normalize_write_fields.side_effect = lambda _entity, fields: fields
+    return manager
 
 
 @pytest.fixture(autouse=True)
