@@ -35,6 +35,7 @@ class EntityFields:
         self.entity = entity
         self.response = response
         self.by_name: dict[str, dict[str, Any]] = {}
+        self.picklist_labels: dict[str, dict[str, str]] = {}
         fields = response.get("fields") if isinstance(response, dict) else None
         if not isinstance(fields, list):
             raise AutotaskError(f"{entity} entityInformation/fields returned no field list")
@@ -44,7 +45,27 @@ class EntityFields:
             name = field.get("name") if isinstance(field, dict) else None
             if not isinstance(name, str) or not name:
                 raise AutotaskError(f"{entity} entityInformation/fields returned an unnamed field")
-            self.by_name[name.casefold()] = field
+            key = name.casefold()
+            self.by_name[key] = field
+            if field.get("isPicklist") is True and key != "userdefinedfields":
+                self.picklist_labels[key] = {
+                    str(value["value"]): value["label"]
+                    for value in field.get("picklistValues") or ()
+                    if isinstance(value, dict)
+                    and value.get("value") is not None
+                    and isinstance(value.get("label"), str)
+                }
+
+    def inline_labels(self, row: dict[str, Any]) -> dict[str, str | None]:
+        """Look up labels for picklist fields present in an API row."""
+        labels = {}
+        for name, value in row.items():
+            key = name.casefold()
+            if value is not None and key in self.picklist_labels:
+                labels[f"{self.by_name[key]['name']}_label"] = self.picklist_labels[key].get(
+                    str(value)
+                )
+        return labels
 
     def canonical_names(
         self, names: Iterable[str], *, filter_names: Iterable[str] = ()

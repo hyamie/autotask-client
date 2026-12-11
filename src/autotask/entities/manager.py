@@ -7,6 +7,7 @@ for the ~200 entity types without hand-crafted models.
 from __future__ import annotations
 
 from copy import deepcopy
+from time import monotonic
 from typing import Any
 
 from autotask.client import AutotaskClient
@@ -20,6 +21,17 @@ _PARENT_ENTITIES_BY_ROUTE = {
     "expenses": "expensereports",
     "userdefinedfields": "userdefinedfielddefinitions",
 }
+_REFERENCE_NAMES = {
+    "resource": ("Resources", ("firstName", "lastName")),
+    "company": ("Companies", ("companyName",)),
+    "contact": ("Contacts", ("firstName", "lastName")),
+    "project": ("Projects", ("projectName",)),
+    "ticket": ("Tickets", ("ticketNumber", "title")),
+    "contract": ("Contracts", ("contractName",)),
+    "opportunity": ("Opportunities", ("title",)),
+}
+_REFERENCE_BATCH_SIZE = 500
+_REFERENCE_TTL_SECONDS = 60 * 60
 
 
 class EntityManager:
@@ -42,6 +54,7 @@ class EntityManager:
             self._fetch_field_info, identity=lambda: (client.base_url, client.username)
         )
         self._capabilities: dict[str, dict[str, Any]] = {}
+        self._name_cache: dict[str, dict[int, tuple[float, str | None]]] = {}
 
     async def get(
         self,
@@ -51,16 +64,27 @@ class EntityManager:
         parent_id: int | None = None,
         fields: list[str] | None = None,
         parent_entity: str | None = None,
+        labels: bool = False,
+        expand: list[str] | None = None,
     ) -> AutotaskModel | dict[str, Any]:
-        """Get a single entity by ID, using a query for parent filters or field projections."""
+        """Get an entity by ID, using a query for parent filters or field projections.
+
+        Return a dict when projecting fields or requesting labels or reference names.
+        """
         if entity_id is None:
             raise ValueError("entity_id is required for get()")
         path = self._entity_path(entity_type)
         model_class = self._resolve_model(entity_type)
+        catalog = None
+        expansions = {}
+        if parent_id is not None or fields or labels or expand:
+            catalog = await self._field_catalog.get(path)
+            expansions = await self._prepare_expansions(catalog, expand)
         if parent_id is not None or fields:
+            assert catalog is not None
             filters: list[dict[str, Any]] = [{"field": "id", "op": "eq", "value": entity_id}]
-            include_fields = await self._prepare_query(
-                path, model_class, filters, fields, parent_id, parent_entity
+            include_fields = self._prepare_query(
+                catalog, model_class, filters, fields, parent_id, parent_entity
             )
             rows = await self._client.query_all(path, filters, include_fields=include_fields)
             if not rows:
@@ -71,6 +95,12 @@ class EntityManager:
             item = result.get("item", result)
         if item is None:
             raise AutotaskNotFoundError(f"{path} {entity_id} not found")
+        if labels or expansions:
+            assert catalog is not None
+            rows = await self._enrich_rows(
+                catalog, [item], model_class if not fields else None, labels, expansions
+            )
+            return rows[0]
         if model_class and not fields:
             return model_class.model_validate(item)
         return dict(item)
@@ -83,34 +113,43 @@ class EntityManager:
         max_records: int | None = None,
         fields: list[str] | None = None,
         parent_entity: str | None = None,
+        labels: bool = False,
+        expand: list[str] | None = None,
     ) -> list[AutotaskModel] | list[dict[str, Any]]:
-        """Query entities with filters. Returns typed models or raw dicts; with `fields`, always
-        dicts holding just those fields (a model would fill the rest with defaults)."""
+        """Query entities with filters.
+
+        Return dicts when projecting fields or requesting labels or reference names.
+        """
         path = self._entity_path(entity_type)
         model_class = self._resolve_model(entity_type)
         combined_filters: list[dict[str, Any]] = []
         for f in filters:
             combined_filters.extend(f.to_filter())
-        include_fields = await self._prepare_query(
-            path, model_class, combined_filters, fields, parent_id, parent_entity
+        catalog = await self._field_catalog.get(path)
+        include_fields = self._prepare_query(
+            catalog, model_class, combined_filters, fields, parent_id, parent_entity
         )
+        expansions = await self._prepare_expansions(catalog, expand)
         items = await self._client.query_all(
             path, combined_filters, max_records=max_records, include_fields=include_fields
         )
+        if labels or expansions:
+            return await self._enrich_rows(
+                catalog, items, model_class if not fields else None, labels, expansions
+            )
         if model_class and not fields:
             return [model_class.model_validate(item) for item in items]
         return items
 
-    async def _prepare_query(
+    def _prepare_query(
         self,
-        entity: str,
+        catalog: EntityFields,
         model_class: type[AutotaskModel] | None,
         filters: list[dict[str, Any]],
         fields: list[str] | None,
         parent_id: int | None,
         parent_entity: str | None,
     ) -> list[str] | None:
-        catalog = await self._field_catalog.get(entity)
         if parent_id is not None:
             parent_field = self._parent_field(catalog, model_class, parent_entity)
             filters.append({"field": parent_field, "op": "eq", "value": parent_id})
@@ -119,12 +158,96 @@ class EntityManager:
         for clause in checked:
             name = clause.get("field")
             if not isinstance(name, str):
-                raise AutotaskFieldError(f"{entity} filters require a field name")
+                raise AutotaskFieldError(f"{catalog.entity} filters require a field name")
             filter_names.append(name)
         names = catalog.canonical_names(fields or (), filter_names=filter_names)
         for clause in checked:
             clause["field"] = names[clause["field"]]
         return [names[field] for field in fields] if fields else fields
+
+    async def _prepare_expansions(
+        self, catalog: EntityFields, expand: list[str] | None
+    ) -> dict[str, tuple[tuple[str, ...], list[str]]]:
+        """Validate requested fields and group them by referenced entity."""
+        canonical = catalog.canonical_names(expand or ())
+        grouped: dict[str, tuple[tuple[str, ...], list[str]]] = {}
+        for name in dict.fromkeys(canonical.values()):
+            field = catalog.by_name.get(name.casefold(), {})
+            reference = field.get("referenceEntityType")
+            if (
+                field.get("isReference") is not True
+                or not isinstance(reference, str)
+                or not reference
+            ):
+                raise AutotaskFieldError(f"{catalog.entity} field {name!r} is not a reference")
+            entity, name_fields = _REFERENCE_NAMES.get(reference.casefold(), (f"{reference}s", ()))
+            _, source_fields = grouped.setdefault(entity, (name_fields, []))
+            source_fields.append(name)
+        for entity, (name_fields, source_fields) in grouped.items():
+            if not name_fields:
+                target = await self._field_catalog.get(entity)
+                if (name_field := target.by_name.get("name")) is None:
+                    fields = ", ".join(source_fields)
+                    raise AutotaskFieldError(f"Cannot expand {fields}: {entity} has no name field")
+                grouped[entity] = ((name_field["name"],), source_fields)
+        return grouped
+
+    async def _enrich_rows(
+        self,
+        catalog: EntityFields,
+        rows: list[dict[str, Any]],
+        model_class: type[AutotaskModel] | None,
+        labels: bool,
+        expansions: dict[str, tuple[tuple[str, ...], list[str]]],
+    ) -> list[dict[str, Any]]:
+        enriched = [
+            model_class.model_validate(row).model_dump(mode="json", exclude_none=True)
+            if model_class
+            else dict(row)
+            for row in rows
+        ]
+        if labels:
+            for row, result in zip(rows, enriched, strict=True):
+                result.update(catalog.inline_labels(row))
+        for entity, (name_fields, source_fields) in expansions.items():
+            ids = dict.fromkeys(
+                value
+                for row in rows
+                for field in source_fields
+                if (value := row.get(field)) is not None
+            )
+            names = await self._reference_names(entity, name_fields, list(ids))
+            for row, result in zip(rows, enriched, strict=True):
+                for field in source_fields:
+                    if (value := row.get(field)) is not None:
+                        result[f"{field}_name"] = names.get(value)
+        return enriched
+
+    async def _reference_names(
+        self, entity: str, name_fields: tuple[str, ...], ids: list[int]
+    ) -> dict[int, str | None]:
+        cache = self._name_cache.setdefault(entity.casefold(), {})
+        now = monotonic()
+        names = {uid: cache[uid][1] for uid in ids if uid in cache and cache[uid][0] > now}
+        missing = [uid for uid in ids if uid not in names]
+        for start in range(0, len(missing), _REFERENCE_BATCH_SIZE):
+            batch = missing[start : start + _REFERENCE_BATCH_SIZE]
+            rows = await self._client.query_all(
+                entity, [{"field": "id", "op": "in", "value": batch}],
+                include_fields=["id", *name_fields],
+            )
+            found = {
+                row["id"]: " ".join(str(row[field]) for field in name_fields if row.get(field))
+                or None
+                for row in rows
+                if "id" in row
+            }
+            expires = monotonic() + _REFERENCE_TTL_SECONDS
+            for uid in batch:
+                name = found.get(uid)
+                cache[uid] = (expires, name)
+                names[uid] = name
+        return names
 
     @staticmethod
     def _parent_field(

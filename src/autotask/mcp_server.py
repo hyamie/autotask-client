@@ -42,7 +42,7 @@ Autotask PSA REST API tools. Important behavioral notes:
   autotask_get with just the fields you need; the result stays small enough to read whole.
 - Rate limits: 10k requests/hour shared across ALL integrations, and at most 3 requests in flight
   per endpoint (this server queues parallel calls). A 429 says which one it was.
-- Picklist fields store integer IDs — use autotask_resolve_picklist to get human-readable labels.
+- Reads include picklist labels by default. Use expand to include names for reference fields.
 - Invalid credentials return HTTP 500, not 401.
 - Empty results from queries may indicate permission issues, not missing data.
 """
@@ -127,6 +127,8 @@ async def autotask_query(
     parent_id: int | None = None,
     include_fields: list[str] | None = None,
     parent_entity: str | None = None,
+    labels: bool = True,
+    expand: list[str] | None = None,
 ) -> str:
     """Query any Autotask entity with filters.
 
@@ -140,6 +142,12 @@ async def autotask_query(
                  "queueID"]. Whole rows are large (a ticket carries its full description);
                  naming the fields you need keeps the result small enough to read whole.
         parent_entity: Parent entity name when the parent is ambiguous or there is no write route.
+        labels: Add <field>_label for returned picklist values. Uses the field catalog
+                already loaded for the query, with no extra requests.
+        expand: Add <field>_name for returned references, e.g. ["assignedResourceID"].
+                Include these fields in include_fields if projecting. Adds one query per
+                referenced entity per 500 distinct uncached IDs. Names are cached for an hour.
+                Other reference types may need a field catalog read to find their name field.
     """
     if err := _validate_entity(entity):
         return err
@@ -155,6 +163,8 @@ async def autotask_query(
             max_records=limit,
             fields=include_fields,
             parent_entity=parent_entity,
+            labels=labels,
+            expand=expand,
         )
         return json.dumps(_serialize(results), default=str)
     except Exception as e:
@@ -168,6 +178,8 @@ async def autotask_get(
     parent_id: int | None = None,
     include_fields: list[str] | None = None,
     parent_entity: str | None = None,
+    labels: bool = True,
+    expand: list[str] | None = None,
 ) -> str:
     """Get a single Autotask entity by ID.
 
@@ -177,6 +189,12 @@ async def autotask_get(
         parent_id: Parent entity ID for child entities.
         include_fields: Return only these fields, e.g. ["id", "endDate", "status"].
         parent_entity: Parent entity name when the parent is ambiguous or there is no write route.
+        labels: Add <field>_label for returned picklist values using the field catalog.
+                Labels require no lookup requests. A cold catalog requires a metadata request.
+        expand: Add <field>_name for returned references, e.g. ["companyID"].
+                Include these fields in include_fields if projecting. Adds one query per
+                referenced entity per 500 distinct uncached IDs. Names are cached for an hour.
+                Other reference types may need a field catalog read to find their name field.
     """
     if err := _validate_entity(entity):
         return err
@@ -184,7 +202,13 @@ async def autotask_get(
     try:
         target = _resolve_entity(entity)
         result = await em.get(
-            target, id, parent_id=parent_id, fields=include_fields, parent_entity=parent_entity
+            target,
+            id,
+            parent_id=parent_id,
+            fields=include_fields,
+            parent_entity=parent_entity,
+            labels=labels,
+            expand=expand,
         )
         return json.dumps(_serialize(result), default=str)
     except Exception as e:
