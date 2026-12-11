@@ -55,6 +55,8 @@ packages = ["src/autotask"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# Tests import this checkout's src, never an editable install of another checkout on sys.path.
+pythonpath = ["src"]
 
 [tool.ruff]
 target-version = "py312"
