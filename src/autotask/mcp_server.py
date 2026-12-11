@@ -49,8 +49,11 @@ Autotask PSA REST API tools. Important behavioral notes:
 - Max 500 records per query page; pagination is automatic.
 - Rows are large (tickets carry full descriptions). Pass include_fields to autotask_query and
   autotask_get with just the fields you need; the result stays small enough to read whole.
-- Rate limits: 10k requests/hour shared across ALL integrations, and at most 3 requests in flight
-  per endpoint (this server queues parallel calls). A 429 says which one it was.
+- The hourly budget is shared across all integrations on the account. Use autotask_usage
+  to see the latest ThresholdInformation reading. By default, batches, expansion, and
+  additional query pages pause at 80% usage. Other requests pause at 90%.
+- Autotask allows 3 concurrent requests per endpoint. This server queues requests and
+  retries refusals from the concurrency limit.
 - Reads include picklist labels by default. Use expand to include names for reference fields.
 - Invalid credentials return HTTP 500, not 401.
 - Empty results from queries may indicate permission issues, not missing data.
@@ -161,6 +164,8 @@ async def autotask_query(
     try:
         target = _resolve_entity(entity)
         q_filters = _parse_filters(filters)
+        if expand:
+            await em._client.admit_bulk()
         results = await em.query(
             target,
             *q_filters,
@@ -206,6 +211,8 @@ async def autotask_get(
     em = await _get_manager()
     try:
         target = _resolve_entity(entity)
+        if expand:
+            await em._client.admit_bulk()
         result = await em.get(
             target,
             id,
@@ -218,6 +225,20 @@ async def autotask_get(
         return json.dumps(_serialize(result), default=str)
     except Exception as e:
         return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
+
+
+@mcp.tool
+async def autotask_usage() -> str:
+    """Read the shared hourly threshold, timeframe, request count, percentage, and age.
+
+    At the default refresh interval, regular traffic costs at most one ThresholdInformation
+    request per minute of activity, under 1% of the hourly pool. A 429 can prompt another reading.
+    """
+    try:
+        em = await _get_manager()
+        return json.dumps(await em._client.usage())
+    except Exception as e:
+        return _error(failure_text(e))
 
 
 @mcp.tool
@@ -349,7 +370,9 @@ async def autotask_update_many(
         return err
     try:
         operations = parse_updates(entity, updates, parent_entity)
-        results = await run_batch(await _get_manager(), operations)
+        em = await _get_manager()
+        await em._client.admit_bulk()
+        results = await run_batch(em, operations)
     except (BatchValidationError, AutotaskError) as e:
         return _error(str(e))
     updated = sum(1 for r in results if r["ok"])
@@ -389,7 +412,9 @@ async def autotask_batch(operations: list[dict[str, Any]]) -> str:
     """
     try:
         parsed = parse_operations(operations)
-        results = await run_batch(await _get_manager(), parsed)
+        em = await _get_manager()
+        await em._client.admit_bulk()
+        results = await run_batch(em, parsed)
     except (BatchValidationError, AutotaskError) as e:
         return _error(str(e))
     for operation, result in zip(parsed, results, strict=True):

@@ -12,12 +12,30 @@ Quick reference for Claude Code when working with the Autotask API.
 
 ## Rate Limits
 
-- **10,000 requests/hour** shared across ALL integrations on the account
-- Response headers: `X-RateLimit-Current`, `X-RateLimit-Limit`
-- Progressive throttling: 50% → 0.5s delay, 75% → 1s delay
-- **500 records max** per query response
-- **3 concurrent threads** per endpoint
-- Attachments: 6-7 MB per file, 10 MB per 5-min window
+- Autotask allows **10,000 external requests per hour per database** across all integrations.
+  Autotask adds 0.5 seconds of server-side latency from 50% usage and 1 second from 75%.
+- The client reads `GET /v1.0/ThresholdInformation` on the zone URL at most once per minute of
+  regular activity by default, under 1% of the hourly pool. Concurrent requests share the reading.
+  If a refresh fails, the client logs the error and keeps the last good reading until that
+  reading's hour has passed. Requests proceed when there is no reading to go by.
+- At **80%** usage the client refuses to start batches and expansion requests, and stops query
+  pagination after the first page. A batch that has started runs on past 80%. At **90%** it blocks all API requests except ThresholdInformation. Refusals raise
+  `AutotaskBudgetError` before sending the request. The client also counts its own requests since
+  the last reading when checking the budget.
+- `autotask_usage()` returns `externalRequestThreshold`, `requestThresholdTimeframe` in minutes,
+  `currentTimeframeRequestCount`, `percentage`, and `age_seconds` for the latest reading.
+- Autotask allows **3 concurrent requests per endpoint per integration**. The client queues
+  requests and refreshes ThresholdInformation on HTTP 429 to distinguish the concurrency limit
+  from the hourly limit. A concurrency refusal can be retried after 1 second and then 2 seconds,
+  subject to the local budget. An hourly-limit refusal is raised immediately.
+- A query page contains at most **500 records**. Attachments have a 6–7 MB file limit and a
+  10 MB limit per 5-minute window.
+
+| Environment variable | Default | Controls |
+|----------------------|---------|----------|
+| `AUTOTASK_BUDGET_REFRESH_SECONDS` | 60 | Interval between regular ThresholdInformation requests |
+| `AUTOTASK_BUDGET_BULK_PERCENT` | 80 | Usage percentage that blocks bulk operations |
+| `AUTOTASK_BUDGET_STOP_PERCENT` | 90 | Usage percentage that blocks all budgeted requests |
 
 ## Query Syntax
 

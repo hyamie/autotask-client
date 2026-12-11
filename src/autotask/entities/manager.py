@@ -21,6 +21,7 @@ from autotask.exceptions import (
     AutotaskFieldError,
     AutotaskJSONEncodingError,
     AutotaskNotFoundError,
+    AutotaskReadBackError,
     AutotaskWriteUncertainError,
 )
 from autotask.metadata import EntityFields, FieldCatalog
@@ -334,14 +335,21 @@ class EntityManager:
         *,
         parent_id: int | None = None,
     ) -> AutotaskModel:
-        """Create an entity. Returns the created entity."""
+        """Create an entity. Returns the created entity.
+
+        Raises AutotaskReadBackError, which carries the new ID, when the create landed and the
+        read after it failed.
+        """
         cls = type(entity)
         write = await self._prepare_model_write(entity, updating=False, parent_id=parent_id)
         result = await self._send_write(write)
         item = result.get("item")
         item_id = result.get("itemId")
         if item is None and item_id is not None:
-            fetched = await self.get(cls, item_id, parent_id=write.parent_id)
+            try:
+                fetched = await self.get(cls, item_id, parent_id=write.parent_id)
+            except Exception as exc:
+                raise AutotaskReadBackError(cls._entity_type, int(item_id), exc) from exc
             return fetched  # type: ignore[return-value]
         return cls.model_validate(item or result)
 

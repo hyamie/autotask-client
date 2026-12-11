@@ -29,7 +29,7 @@ Python client library for the Autotask REST API.
 - PATCH is safe (partial), PUT nulls unspecified fields — ALWAYS use PATCH
 - Max 500 records per query, paginate with id > last_id
 - 10k req/hour shared across ALL integrations
-- Progressive throttling: 50% = 0.5s delay, 75% = 1s delay
+- Autotask adds latency itself (50% = 0.5s, 75% = 1s); usage comes from GET ThresholdInformation, never response headers
 - Silent permission failures return empty results, not errors
 - UDFs missing from response when no values set
 - Parent-child entities require parent ID in URL path

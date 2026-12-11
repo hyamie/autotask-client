@@ -245,11 +245,28 @@ async def test_generic_api_error(
         assert exc_info.value.status_code == 400
 
 
+@pytest.fixture(autouse=True)
+def stub_threshold_information(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def read_threshold_information(_client: AutotaskClient) -> dict[str, int]:
+        return {
+            "externalRequestThreshold": 10000,
+            "requestThresholdTimeframe": 60,
+            "currentTimeframeRequestCount": 2,
+        }
+
+    monkeypatch.setattr(AutotaskClient, "_read_threshold_information", read_threshold_information)
+
+
 async def test_rate_limit_error_carries_autotasks_own_reason(
-    httpx_mock: HTTPXMock, config_with_url: AutotaskConfig
+    httpx_mock: HTTPXMock,
+    config_with_url: AutotaskConfig,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A 429 names both limits and passes on Autotask's text, so a caller can tell a
-    concurrency refusal from an exhausted hourly pool."""
+    """A 429 names both limits and passes on Autotask's text when the count is unavailable."""
+    async def unavailable_reading(_client: AutotaskClient) -> object:
+        raise httpx.ConnectError("ThresholdInformation is unavailable")
+
+    monkeypatch.setattr(AutotaskClient, "_read_threshold_information", unavailable_reading)
     httpx_mock.add_response(status_code=429, text="Thread threshold of 3 exceeded")
 
     async with AutotaskClient(config_with_url) as client:

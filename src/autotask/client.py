@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import re
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse
@@ -178,6 +179,26 @@ class AutotaskClient:
         """Make an authenticated DELETE request."""
         return await self._request("DELETE", path)
 
+    async def usage(self) -> dict[str, int | float]:
+        """Return the latest ThresholdInformation reading and its age.
+
+        At the default interval, regular traffic makes at most one reading per minute of
+        activity, under 1% of the hourly pool. A 429 can prompt an additional reading.
+        """
+        reading = await self._rate_limiter.refresh(self._read_threshold_information)
+        if reading is None:
+            raise AutotaskAPIError("No Autotask ThresholdInformation reading is available")
+        return reading.usage()
+
+    async def admit_bulk(self) -> None:
+        """Refuse bulk work (a batch, an expansion, a further page) at the bulk limit.
+
+        Checked once, before the work starts: an admitted batch is not cut in half when it
+        crosses the bulk limit on the way, only at the limit that stops every request.
+        """
+        await self._rate_limiter.refresh(self._read_threshold_information)
+        self._rate_limiter.check(bulk=True)
+
     async def query_all(
         self,
         entity: str,
@@ -196,10 +217,12 @@ class AutotaskClient:
         all_items: list[dict[str, Any]] = []
         fields = sorted({*include_fields, "id"}) if include_fields else None
 
-        for _ in range(max_pages):
+        for page in range(max_pages):
             body: dict[str, Any] = {"filter": filters}
             if fields:
                 body["IncludeFields"] = fields
+            if page:
+                await self.admit_bulk()
             result = await self.post(f"{entity}/query", json=body)
             items = result.get("items", [])
 
@@ -228,6 +251,28 @@ class AutotaskClient:
 
         return all_items
 
+    async def _read_threshold_information(self) -> object:
+        resp = await self._send("GET", f"{self.base_url}/ThresholdInformation", use_budget=False)
+        resp.raise_for_status()
+        payload: object = resp.json()
+        return payload
+
+    async def _send(
+        self,
+        method: str,
+        url: str,
+        params: dict[str, Any] | None = None,
+        json: Any = None,
+        *,
+        use_budget: bool = True,
+    ) -> httpx.Response:
+        if self._http is None:
+            raise RuntimeError("Client not initialized. Use 'async with' or call connect().")
+
+        async with self._semaphore:
+            with self._rate_limiter.reserve() if use_budget else nullcontext():
+                return await self._http.request(method, url, params=params, json=json)
+
     @retry(
         stop=stop_after_attempt(3),
         wait=wait_exponential_jitter(initial=1, max=30),
@@ -244,21 +289,30 @@ class AutotaskClient:
         if self._http is None:
             raise RuntimeError("Client not initialized. Use 'async with' or call connect().")
 
-        await self._rate_limiter.wait_if_needed()
-
-        async with self._semaphore:
-            url = f"{self.base_url}/{path.lstrip('/')}"
-            is_write = method in ("PATCH", "PUT", "DELETE") or (
-                method == "POST" and not urlparse(url).path.endswith(("/query", "/query/count"))
-            )
+        url = f"{self.base_url}/{path.lstrip('/')}"
+        is_usage_read = (
+            method == "GET" and urlparse(path).path.strip("/").casefold() == "thresholdinformation"
+        )
+        is_write = method in ("PATCH", "PUT", "DELETE") or (
+            method == "POST" and not urlparse(url).path.endswith(("/query", "/query/count"))
+        )
+        reading = None
+        for delay in (1, 2, None):
+            if not is_usage_read:
+                await self._rate_limiter.refresh(self._read_threshold_information)
             try:
-                resp = await self._http.request(method, url, params=params, json=json)
+                resp = await self._send(method, url, params, json, use_budget=not is_usage_read)
             except httpx.TransportError as exc:
                 if is_write and (error := _write_transport_error(method, path, exc)) is not None:
                     raise error from exc
                 raise
 
-        self._update_rate_limit_from_response(resp)
+            if resp.status_code != 429 or is_usage_read:
+                break
+            reading = await self._rate_limiter.refresh(self._read_threshold_information, force=True)
+            if delay is None or reading is None or reading.count >= reading.threshold:
+                break
+            await asyncio.sleep(delay)
 
         if resp.status_code == 404:
             raise AutotaskNotFoundError(f"Not found: {path}")
@@ -267,14 +321,19 @@ class AutotaskClient:
             raise AutotaskAuthError("Authentication failed (401)")
 
         if resp.status_code == 429:
-            # Two different limits answer 429: more than 3 requests in flight on one endpoint,
-            # or the 10k/hour account pool. Saying only the second sent agents into an hour's
-            # wait over a concurrency refusal; Autotask's own text tells them which it was.
+            if reading is None:
+                limit = (
+                    "too many concurrent requests on this endpoint (3 at a time)"
+                    " or the 10k/hour account limit"
+                )
+            elif reading.count >= reading.threshold:
+                limit = f"the hourly account limit ({reading.count}/{reading.threshold})"
+            else:
+                limit = "too many concurrent requests on this endpoint (3 at a time)"
             detail = resp.text[:_MAX_ERROR_BODY_LEN].strip()
             raise AutotaskRateLimitError(
-                "Autotask refused the request with HTTP 429: too many concurrent requests on this"
-                " endpoint (3 at a time) or the 10k/hour account limit. Autotask said: "
-                + (detail or "(no detail)")
+                f"Autotask refused the request with HTTP 429 due to {limit}. "
+                f"Autotask said {detail or '(no detail)'}"
             )
 
         if resp.status_code >= 400:
@@ -297,16 +356,3 @@ class AutotaskClient:
                     "The write may have landed. Read the record before retrying."
                 ) from exc
             raise
-
-    def _update_rate_limit_from_response(self, resp: httpx.Response) -> None:
-        """Parse rate limit info from response headers and update the limiter."""
-        current = resp.headers.get("X-RateLimit-Current")
-        threshold = resp.headers.get("X-RateLimit-Limit")
-        if current and threshold:
-            try:
-                current_int = int(current)
-                threshold_int = int(threshold)
-            except ValueError:
-                return
-            if current_int >= 0 and threshold_int > 0:
-                self._rate_limiter.update(current_int, threshold_int)

@@ -77,6 +77,7 @@ async def test_batch_runs_mixed_writes_in_order(backend):
     assert data["results"][1]["now"] == note_fields
     assert data["results"][2]["did_not_stick"] == []
     assert [entry for entry in backend.mock_calls if entry[0] != "get"] == [
+        call.admit_bulk(),
         call.post("Tickets", json=_TICKET["fields"]),
         call.query_all("Tickets", [{"field": "id", "op": "eq", "value": 40}]),
         call.post("Tickets/40/Notes", json=note_fields),
