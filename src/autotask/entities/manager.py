@@ -9,8 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 from autotask.client import AutotaskClient
-from autotask.entity_paths import WriteRouteError, write_path
-from autotask.exceptions import AutotaskError, AutotaskNotFoundError
+from autotask.entity_paths import WriteRouteError, child_routes, write_path
+from autotask.exceptions import AutotaskError, AutotaskFieldError, AutotaskNotFoundError
+from autotask.metadata import EntityFields, FieldCatalog
 from autotask.models.base import AutotaskModel, get_model_class
 from autotask.query import Q
 
@@ -31,6 +32,7 @@ class EntityManager:
 
     def __init__(self, client: AutotaskClient) -> None:
         self._client = client
+        self._field_catalog = FieldCatalog(self._fetch_field_info)
         self._capabilities: dict[str, dict[str, Any]] = {}
 
     async def get(
@@ -40,30 +42,28 @@ class EntityManager:
         *,
         parent_id: int | None = None,
         fields: list[str] | None = None,
+        parent_entity: str | None = None,
     ) -> AutotaskModel | dict[str, Any]:
-        """Get a single entity by ID. With `fields`, only those fields come back, as a dict (the
-        single-item endpoint takes no field list, so that path is an id query)."""
+        """Get a single entity by ID, using a query for parent filters or field projections."""
         if entity_id is None:
             raise ValueError("entity_id is required for get()")
-        path = self._entity_path(entity_type, parent_id)
-        if fields:
-            rows = await self._client.query_all(
-                path, [{"field": "id", "op": "eq", "value": entity_id}], include_fields=fields
+        path = self._entity_path(entity_type)
+        model_class = self._resolve_model(entity_type)
+        if parent_id is not None or fields:
+            filters = [{"field": "id", "op": "eq", "value": entity_id}]
+            include_fields = await self._prepare_query(
+                path, model_class, filters, fields, parent_id, parent_entity
             )
+            rows = await self._client.query_all(path, filters, include_fields=include_fields)
             if not rows:
                 raise AutotaskNotFoundError(f"{path} {entity_id} not found")
-            return rows[0]
-        result = await self._client.get(f"{path}/{entity_id}")
-        item = result.get("item", result)
+            item = rows[0]
+        else:
+            result = await self._client.get(f"{path}/{entity_id}")
+            item = result.get("item", result)
         if item is None:
-            entity_name = (
-                entity_type._entity_type
-                if isinstance(entity_type, type) and issubclass(entity_type, AutotaskModel)
-                else str(entity_type)
-            )
-            raise AutotaskNotFoundError(f"{entity_name} {entity_id} not found")
-        model_class = self._resolve_model(entity_type)
-        if model_class:
+            raise AutotaskNotFoundError(f"{path} {entity_id} not found")
+        if model_class and not fields:
             return model_class.model_validate(item)
         return dict(item)
 
@@ -74,20 +74,89 @@ class EntityManager:
         parent_id: int | None = None,
         max_records: int | None = None,
         fields: list[str] | None = None,
+        parent_entity: str | None = None,
     ) -> list[AutotaskModel] | list[dict[str, Any]]:
         """Query entities with filters. Returns typed models or raw dicts; with `fields`, always
         dicts holding just those fields (a model would fill the rest with defaults)."""
-        path = self._entity_path(entity_type, parent_id)
+        path = self._entity_path(entity_type)
+        model_class = self._resolve_model(entity_type)
         combined_filters: list[dict[str, Any]] = []
         for f in filters:
             combined_filters.extend(f.to_filter())
-        items = await self._client.query_all(
-            path, combined_filters, max_records=max_records, include_fields=fields
+        include_fields = await self._prepare_query(
+            path, model_class, combined_filters, fields, parent_id, parent_entity
         )
-        model_class = self._resolve_model(entity_type)
+        items = await self._client.query_all(
+            path, combined_filters, max_records=max_records, include_fields=include_fields
+        )
         if model_class and not fields:
             return [model_class.model_validate(item) for item in items]
         return items
+
+    async def _prepare_query(
+        self,
+        entity: str,
+        model_class: type[AutotaskModel] | None,
+        filters: list[dict[str, Any]],
+        fields: list[str] | None,
+        parent_id: int | None,
+        parent_entity: str | None,
+    ) -> list[str] | None:
+        catalog = await self._field_catalog.get(entity)
+        if parent_id is not None:
+            parent_field = self._parent_field(catalog, model_class, parent_entity)
+            filters.append({"field": parent_field, "op": "eq", "value": parent_id})
+        checked = [clause for clause in filters if not clause.get("udf")]
+        filter_names = []
+        for clause in checked:
+            name = clause.get("field")
+            if not isinstance(name, str):
+                raise AutotaskFieldError(f"{entity} filters require a field name")
+            filter_names.append(name)
+        names = catalog.canonical_names(fields or (), filter_names=filter_names)
+        for clause in checked:
+            clause["field"] = names[clause["field"]]
+        return [names[field] for field in fields] if fields else fields
+
+    @staticmethod
+    def _parent_field(
+        catalog: EntityFields,
+        model_class: type[AutotaskModel] | None,
+        parent_entity: str | None,
+    ) -> str:
+        if model_class and model_class._parent_id_field:
+            return model_class._parent_id_field
+
+        entity = catalog.entity
+        parents = sorted({route.parent for route in child_routes(entity)})
+        matches = [p for p in parents if parent_entity is None or p.lower() == parent_entity.lower()]
+        if len(matches) != 1:
+            options = ", ".join(parents) or "none"
+            raise AutotaskFieldError(f"{entity} needs one parent entity. Available parents: {options}")
+        parent = matches[0].casefold()
+        singular = parent[:-3] + "y" if parent.endswith("ies") else parent.removesuffix("s")
+        candidates = [
+            field["name"]
+            for field in catalog.by_name.values()
+            if field.get("isReference") is True
+            and str(field.get("referenceEntityType", "")).casefold() == singular
+        ]
+        if not candidates and (fallback := catalog.by_name.get("parentid")) is not None:
+            candidates.append(fallback["name"])
+        if len(candidates) != 1:
+            options = ", ".join(candidates) or "none"
+            raise AutotaskFieldError(
+                f"{entity} needs one parent field for {matches[0]}. Candidate fields: {options}"
+            )
+        return candidates[0]
+
+    async def normalize_write_fields(
+        self, entity_type: str, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Validate field names and preserve the UDF payload for Autotask."""
+        catalog = await self._field_catalog.get(entity_type)
+        names = catalog.canonical_names(name for name in fields if name.casefold() != "userdefinedfields")
+        return {names.get(name, "userDefinedFields"): value for name, value in fields.items()}
 
     async def create(
         self,
@@ -103,7 +172,8 @@ class EntityManager:
         path = write_path(
             cls._entity_type, "POST", parent_id=parent_id, parent_entity=cls._parent_entity
         )
-        result = await self._client.post(path, json=entity.for_create())
+        body = await self.normalize_write_fields(cls._entity_type, entity.for_create())
+        result = await self._client.post(path, json=body)
         item = result.get("item")
         item_id = result.get("itemId")
         if item is None and item_id is not None:
@@ -119,6 +189,7 @@ class EntityManager:
     ) -> AutotaskModel:
         """Update an entity via PATCH (partial update, safe)."""
         cls = type(entity)
+        body = await self.normalize_write_fields(cls._entity_type, entity.for_update())
         # A model with no parent field is written at its own path, whatever parent_id says.
         has_parent = cls._parent_entity or cls._parent_id_field
         parent_id = (parent_id or self._extract_parent_id(entity)) if has_parent else None
@@ -128,7 +199,7 @@ class EntityManager:
         path = write_path(
             cls._entity_type, "PATCH", parent_id=parent_id, parent_entity=cls._parent_entity
         )
-        result = await self._client.patch(path, json=entity.for_update())
+        result = await self._client.patch(path, json=body)
         item = result.get("item", result)
         return cls.model_validate(item)
 
@@ -156,8 +227,9 @@ class EntityManager:
         """Create an entity that has no model: its REST spec must offer the route and Autotask
         must allow the create (entityInformation canCreate). Returns the created record."""
         path = write_path(entity_type, "POST", parent_id=parent_id, parent_entity=parent_entity)
+        body = await self.normalize_write_fields(entity_type, fields)
+        body.pop("id", None)
         await self._require_capability(entity_type, "canCreate")
-        body = {k: v for k, v in fields.items() if k != "id"}
         result = await self._client.post(path, json=body)
         item = result.get("item")
         if item is not None:
@@ -180,8 +252,9 @@ class EntityManager:
         offer the route and Autotask must allow the update (entityInformation canUpdate).
         Returns the record as Autotask holds it after the write."""
         path = write_path(entity_type, "PATCH", parent_id=parent_id, parent_entity=parent_entity)
+        body = await self.normalize_write_fields(entity_type, fields)
         await self._require_capability(entity_type, "canUpdate")
-        await self._client.patch(path, json={**fields, "id": entity_id})
+        await self._client.patch(path, json={**body, "id": entity_id})
         return await self._read_back(entity_type, entity_id)
 
     async def update_fields(
@@ -200,7 +273,8 @@ class EntityManager:
             return await self.update_raw(
                 entity_type, entity_id, fields, parent_id=parent_id, parent_entity=parent_entity
             )
-        await self.update(model_class.model_validate({**fields, "id": entity_id}), parent_id=parent_id)
+        body = await self.normalize_write_fields(entity_type, fields)
+        await self.update(model_class.model_validate({**body, "id": entity_id}), parent_id=parent_id)
         return await self._read_back(entity_type, entity_id)
 
     async def _require_capability(self, entity_type: str, capability: str) -> None:
@@ -251,8 +325,10 @@ class EntityManager:
         self, entity_type: type[AutotaskModel] | str
     ) -> dict[str, Any]:
         """Get field definitions (types, required, picklists)."""
-        path = self._entity_path(entity_type)
-        return await self._client.get(f"{path}/entityInformation/fields")
+        return (await self._field_catalog.get(self._entity_path(entity_type))).response
+
+    async def _fetch_field_info(self, entity: str) -> dict[str, Any]:
+        return await self._client.get(f"{entity}/entityInformation/fields")
 
     async def resolve_picklist(
         self, entity_type: type[AutotaskModel] | str, field_name: str
@@ -264,7 +340,7 @@ class EntityManager:
         info = await self.field_info(entity_type)
         fields = info.get("fields", [])
         for f in fields:
-            if f.get("name") == field_name:
+            if f["name"].casefold() == field_name.casefold():
                 picklist_values = f.get("picklistValues", [])
                 return {
                     int(pv["value"]): pv["label"]

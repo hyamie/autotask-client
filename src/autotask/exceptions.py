@@ -24,6 +24,10 @@ class AutotaskValidationError(AutotaskError):
     """Request validation failed (missing fields, invalid values, etc.)."""
 
 
+class AutotaskFieldError(AutotaskError):
+    """An entity field is unknown or cannot be used in a filter."""
+
+
 class AutotaskWriteUncertainError(AutotaskError):
     """A write timed out while waiting for a response and may have been applied."""
 

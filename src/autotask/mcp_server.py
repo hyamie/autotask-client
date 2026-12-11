@@ -30,9 +30,12 @@ _SERVER_INSTRUCTIONS = """\
 Autotask PSA REST API tools. Important behavioral notes:
 
 - Entity names are PascalCase plural (Tickets, Companies, Resources, Projects, TimeEntries).
-- Child entities need parent_id (e.g., TicketNotes under Tickets, ProjectTasks under Projects).
+- Child reads take parent_id (e.g., the ticket ID for TicketNotes) and are routed for you.
+  Supply parent_entity when an unmodeled child has more than one possible parent.
 - Filters use field=value with optional __op suffix: status=8, id__gt=100, title__contains=server.
 - Supported operators: eq, noteq, gt, gte, lt, lte, beginsWith, endsWith, contains, in, notIn.
+- Field names are case-insensitive. Unknown names are refused with suggestions, and filters
+  must use queryable fields. Use autotask_field_info to inspect an entity's fields.
 - Updates use PATCH (partial) — only specified fields change; unspecified fields are untouched.
 - Max 500 records per query page; pagination is automatic.
 - Rows are large (tickets carry full descriptions). Pass include_fields to autotask_query and
@@ -123,6 +126,7 @@ async def autotask_query(
     limit: int = 50,
     parent_id: int | None = None,
     include_fields: list[str] | None = None,
+    parent_entity: str | None = None,
 ) -> str:
     """Query any Autotask entity with filters.
 
@@ -135,6 +139,7 @@ async def autotask_query(
         include_fields: Return only these fields, e.g. ["id", "ticketNumber", "status",
                  "queueID"]. Whole rows are large (a ticket carries its full description);
                  naming the fields you need keeps the result small enough to read whole.
+        parent_entity: Parent entity name when the child has more than one possible parent.
     """
     if err := _validate_entity(entity):
         return err
@@ -144,7 +149,8 @@ async def autotask_query(
         target = _resolve_entity(entity)
         q_filters = _parse_filters(filters)
         results = await em.query(
-            target, *q_filters, parent_id=parent_id, max_records=limit, fields=include_fields
+            target, *q_filters, parent_id=parent_id, max_records=limit, fields=include_fields,
+            parent_entity=parent_entity,
         )
         return json.dumps(_serialize(results), default=str)
     except Exception as e:
@@ -157,6 +163,7 @@ async def autotask_get(
     id: int,
     parent_id: int | None = None,
     include_fields: list[str] | None = None,
+    parent_entity: str | None = None,
 ) -> str:
     """Get a single Autotask entity by ID.
 
@@ -165,13 +172,16 @@ async def autotask_get(
         id: The entity ID.
         parent_id: Parent entity ID for child entities.
         include_fields: Return only these fields, e.g. ["id", "endDate", "status"].
+        parent_entity: Parent entity name when the child has more than one possible parent.
     """
     if err := _validate_entity(entity):
         return err
     em = await _get_manager()
     try:
         target = _resolve_entity(entity)
-        result = await em.get(target, id, parent_id=parent_id, fields=include_fields)
+        result = await em.get(
+            target, id, parent_id=parent_id, fields=include_fields, parent_entity=parent_entity
+        )
         return json.dumps(_serialize(result), default=str)
     except Exception as e:
         return _error(str(e)) if isinstance(e, AutotaskError) else _error("Internal error")
@@ -206,7 +216,8 @@ async def autotask_create(
                 entity, fields, parent_id=parent_id, parent_entity=parent_entity
             )
             return json.dumps(_serialize(raw), indent=2, default=str)
-        instance = model_class.model_validate(fields)
+        body = await em.normalize_write_fields(entity, fields)
+        instance = model_class.model_validate(body)
         result = await em.create(instance, parent_id=parent_id)
         return json.dumps(_serialize(result), indent=2, default=str)
     except ValidationError as e:
@@ -244,8 +255,8 @@ async def autotask_update(
                 entity, id, fields, parent_id=parent_id, parent_entity=parent_entity
             )
             return json.dumps(_serialize(raw), indent=2, default=str)
-        fields["id"] = id
-        instance = model_class.model_validate(fields)
+        body = await em.normalize_write_fields(entity, fields)
+        instance = model_class.model_validate({**body, "id": id})
         result = await em.update(instance, parent_id=parent_id)
         return json.dumps(_serialize(result), indent=2, default=str)
     except ValidationError as e:
@@ -271,7 +282,7 @@ def _batch_problem(updates: Any) -> str | None:
             return f"id {uid} appears twice"
         seen.add(uid)
         fields = item.get("fields")
-        if not isinstance(fields, dict) or not fields or "id" in fields:
+        if not isinstance(fields, dict) or not fields or any(key.casefold() == "id" for key in fields):
             return f"update {n} (id {uid}) needs a non-empty fields object without id"
         parent_id = item.get("parent_id")
         if parent_id is not None and (not isinstance(parent_id, int) or isinstance(parent_id, bool)):
@@ -315,35 +326,36 @@ async def autotask_update_many(
     if problem := _batch_problem(updates):
         return _error(problem)
     model_class = get_model_class(entity)
+    em = await _get_manager()
+    prepared: list[tuple[int, dict[str, Any], int | None]] = []
     for item in updates:
         # Everything a write could refuse locally is refused here, before the first write:
         # the field values as the PATCH will encode them, and (unmodeled) the route.
-        uid, fields = item["id"], item["fields"]
+        uid, parent_id = item["id"], item.get("parent_id")
         try:
+            if model_class is None:
+                write_path(entity, "PATCH", parent_id=parent_id, parent_entity=parent_entity)
+            fields = await em.normalize_write_fields(entity, item["fields"])
+            body = {**fields, "id": uid}
             if model_class is not None:
-                body: Any = model_class.model_validate({**fields, "id": uid}).for_update()
-            else:
-                body = fields
-                write_path(
-                    entity, "PATCH", parent_id=item.get("parent_id"), parent_entity=parent_entity
-                )
+                update = model_class.model_validate(body).for_update()
+                body = await em.normalize_write_fields(entity, update)
             # Encoded the way httpx sends a JSON body (non-ASCII kept, UTF-8), so a value it
             # cannot carry (NaN, a lone surrogate) is refused here.
             json.dumps(body, allow_nan=False, ensure_ascii=False).encode("utf-8")
         except (ValidationError, AutotaskError, ValueError, TypeError) as e:
             return _error(f"id {uid}: {_failure_text(e)}; nothing was written")
-    em = await _get_manager()
+        prepared.append((uid, fields, parent_id))
     results: list[dict[str, Any]] = []
     in_a_row = 0
-    for item in updates:
-        uid, fields = item["id"], item["fields"]
+    for uid, fields, parent_id in prepared:
         if in_a_row >= _STOP_AFTER_FAILURES:
             results.append({"id": uid, "ok": False, "error": "not run: the batch stopped after "
                             f"{_STOP_AFTER_FAILURES} failures in a row"})
             continue
         try:
             row = await em.update_fields(
-                entity, uid, fields, parent_id=item.get("parent_id"), parent_entity=parent_entity
+                entity, uid, fields, parent_id=parent_id, parent_entity=parent_entity
             )
         except Exception as e:  # noqa: BLE001 - reported per item
             results.append({"id": uid, "ok": False, "error": _failure_text(e)})
