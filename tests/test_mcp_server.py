@@ -7,13 +7,31 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from autotask.entities.manager import EntityManager
 from autotask.mcp_server import _get_manager as _REAL_GET_MANAGER
 from autotask.models import Resource, Ticket
 
 
 @pytest.fixture
 def mock_manager():
-    return AsyncMock()
+    manager = AsyncMock(spec=EntityManager)
+    client = manager.client = AsyncMock()
+    fields = {
+        "Opportunities": ["title", "status", "lossReason"],
+        "Tasks": ["title", "estimatedHours", "projectID"],
+        "TicketChecklistItems": ["isCompleted", "itemName"],
+        "Tickets": ["title", "status", "companyID", "contractID"],
+    }
+
+    def metadata(path):
+        entity, _, suffix = path.partition("/")
+        if suffix == "entityInformation/fields":
+            return {"fields": [{"name": name} for name in fields[entity]]}
+        return {"info": {"canCreate": True, "canUpdate": True}}
+
+    client.get.side_effect = metadata
+    manager.prepare_write.side_effect = EntityManager(client).prepare_write
+    return manager
 
 
 @pytest.fixture(autouse=True)
@@ -79,7 +97,9 @@ class TestAutotaskCreate:
     async def test_create_returns_entity(self, mock_manager):
         from autotask.mcp_server import autotask_create
 
-        mock_manager.create.return_value = Ticket(id=99, title="New", status=1)
+        mock_manager.write_and_read.return_value = {
+            "id": 99, "title": "New", "status": 1, "companyID": 100,
+        }
         result = await autotask_create(
             "Tickets", {"title": "New", "status": 1, "companyID": 100}
         )
@@ -90,23 +110,19 @@ class TestAutotaskCreate:
     async def test_create_unmodeled_entity_uses_the_generic_path(self, mock_manager):
         from autotask.mcp_server import autotask_create
 
-        mock_manager.create_raw.return_value = {"id": 5, "title": "Opp"}
+        mock_manager.write_and_read.return_value = {"id": 5, "title": "Opp"}
         result = await autotask_create("Opportunities", {"title": "Opp"})
         assert json.loads(result) == {"id": 5, "title": "Opp"}
-        mock_manager.create_raw.assert_awaited_once_with(
-            "Opportunities", {"title": "Opp"}, parent_id=None, parent_entity=None
-        )
+        write = mock_manager.write_and_read.await_args.args[0]
+        assert write.path == "Opportunities" and write.body == {"title": "Opp"}
 
     @pytest.mark.asyncio
     async def test_create_route_error_is_reported(self, mock_manager):
-        from autotask.entity_paths import WriteRouteError
         from autotask.mcp_server import autotask_create
 
-        mock_manager.create_raw.side_effect = WriteRouteError(
-            "TicketChecklistItems is written under its parent (Tickets): pass parent_id"
-        )
         data = json.loads(await autotask_create("TicketChecklistItems", {"itemName": "x"}))
         assert "pass parent_id" in data["error"]
+        mock_manager.write_and_read.assert_not_awaited()
 
 
 
@@ -115,7 +131,7 @@ class TestAutotaskUpdate:
     async def test_update_returns_entity(self, mock_manager):
         from autotask.mcp_server import autotask_update
 
-        mock_manager.update.return_value = Ticket(id=42, title="Updated", status=5)
+        mock_manager.write_and_read.return_value = {"id": 42, "title": "Updated", "status": 5}
         result = await autotask_update("Tickets", 42, {"status": 5})
         data = json.loads(result)
         assert data["status"] == 5
@@ -124,12 +140,11 @@ class TestAutotaskUpdate:
     async def test_update_unmodeled_entity_uses_the_generic_path(self, mock_manager):
         from autotask.mcp_server import autotask_update
 
-        mock_manager.update_raw.return_value = {"id": 42, "status": 2}
+        mock_manager.write_and_read.return_value = {"id": 42, "status": 2}
         result = await autotask_update("Opportunities", 42, {"status": 2})
         assert json.loads(result) == {"id": 42, "status": 2}
-        mock_manager.update_raw.assert_awaited_once_with(
-            "Opportunities", 42, {"status": 2}, parent_id=None, parent_entity=None
-        )
+        write = mock_manager.write_and_read.await_args.args[0]
+        assert write.path == "Opportunities" and write.body == {"id": 42, "status": 2}
 
 
 
@@ -138,7 +153,7 @@ class TestAutotaskUpdateMany:
     async def test_updates_each_record_and_reports_the_fields_now_held(self, mock_manager):
         from autotask.mcp_server import autotask_update_many
 
-        mock_manager.update_fields.side_effect = [
+        mock_manager.write_and_read.side_effect = [
             {"id": 1, "status": 2, "lossReason": 2, "title": "a"},
             {"id": 2, "status": 2, "lossReason": 2, "title": "b"},
         ]
@@ -150,14 +165,14 @@ class TestAutotaskUpdateMany:
         )
         assert data["requested"] == 2 and data["updated"] == 2 and data["failed"] == 0
         assert data["results"][0] == {"id": 1, "ok": True, "now": {"status": 2, "lossReason": 2}}
-        assert mock_manager.update_fields.await_count == 2
+        assert mock_manager.write_and_read.await_count == 2
 
     @pytest.mark.asyncio
     async def test_one_failure_is_reported_and_the_rest_still_run(self, mock_manager):
         from autotask.exceptions import AutotaskError
         from autotask.mcp_server import autotask_update_many
 
-        mock_manager.update_fields.side_effect = [AutotaskError("locked"), {"id": 2, "status": 2}]
+        mock_manager.write_and_read.side_effect = [AutotaskError("locked"), {"id": 2, "status": 2}]
         data = json.loads(
             await autotask_update_many(
                 "Opportunities",
@@ -172,10 +187,10 @@ class TestAutotaskUpdateMany:
         from autotask.exceptions import AutotaskError
         from autotask.mcp_server import autotask_update_many
 
-        mock_manager.update_fields.side_effect = AutotaskError("auth expired")
+        mock_manager.write_and_read.side_effect = AutotaskError("auth expired")
         updates = [{"id": n, "fields": {"status": 2}} for n in range(1, 6)]
         data = json.loads(await autotask_update_many("Opportunities", updates))
-        assert mock_manager.update_fields.await_count == 3
+        assert mock_manager.write_and_read.await_count == 3
         assert data["failed"] == 5
         assert data["results"][3]["error"].startswith("not run")
 
@@ -183,7 +198,7 @@ class TestAutotaskUpdateMany:
     async def test_a_failed_read_back_reports_no_field_values(self, mock_manager):
         from autotask.mcp_server import autotask_update_many
 
-        mock_manager.update_fields.return_value = {"id": 1, "read_back_error": "AutotaskError: x"}
+        mock_manager.write_and_read.return_value = {"id": 1, "read_back_error": "AutotaskError: x"}
         data = json.loads(await autotask_update_many("Opportunities", [{"id": 1, "fields": {"status": 2}}]))
         assert data["results"] == [{"id": 1, "ok": True, "read_back_error": "AutotaskError: x"}]
 
@@ -197,7 +212,7 @@ class TestAutotaskUpdateMany:
         ]
         data = json.loads(await autotask_update_many("Tasks", updates))
         assert "id 2" in data["error"] and "nothing was written" in data["error"]
-        mock_manager.update_fields.assert_not_called()
+        mock_manager.write_and_read.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_a_lone_surrogate_writes_nothing(self, mock_manager):
@@ -209,7 +224,7 @@ class TestAutotaskUpdateMany:
         ]
         data = json.loads(await autotask_update_many("Tasks", updates))
         assert "id 2" in data["error"] and "nothing was written" in data["error"]
-        mock_manager.update_fields.assert_not_called()
+        mock_manager.write_and_read.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_an_unmodeled_child_without_its_parent_writes_nothing(self, mock_manager):
@@ -221,13 +236,13 @@ class TestAutotaskUpdateMany:
         ]
         data = json.loads(await autotask_update_many("TicketChecklistItems", updates))
         assert "id 2" in data["error"] and "pass parent_id" in data["error"]
-        mock_manager.update_fields.assert_not_called()
+        mock_manager.write_and_read.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_a_field_missing_from_the_read_back_is_not_reported_as_null(self, mock_manager):
         from autotask.mcp_server import autotask_update_many
 
-        mock_manager.update_fields.return_value = {"id": 5, "status": 5}
+        mock_manager.write_and_read.return_value = {"id": 5, "status": 5}
         data = json.loads(
             await autotask_update_many("Tickets", [{"id": 5, "fields": {"status": 5, "contractID": None}}])
         )
@@ -246,7 +261,7 @@ class TestAutotaskUpdateMany:
             )
         )
         assert "id 6" in data["error"] and "nothing was written" in data["error"]
-        mock_manager.update_fields.assert_not_called()
+        mock_manager.write_and_read.assert_not_called()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -267,7 +282,7 @@ class TestAutotaskUpdateMany:
 
         data = json.loads(await autotask_update_many("Opportunities", updates))
         assert "error" in data
-        mock_manager.update_fields.assert_not_called()
+        mock_manager.write_and_read.assert_not_called()
 
 
 class TestAutotaskDelete:
@@ -344,6 +359,8 @@ class TestMCPServerRegistration:
             "autotask_get",
             "autotask_create",
             "autotask_update",
+            "autotask_update_many",
+            "autotask_batch",
             "autotask_delete",
             "autotask_entity_info",
             "autotask_field_info",

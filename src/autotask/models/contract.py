@@ -115,11 +115,13 @@ class ContractServiceAdjustment(AutotaskModel):
 
     contractID: int | None = None
     contractServiceID: int | None = None
+    serviceID: int | None = None
+    quoteItemID: int | None = None
     unitChange: int | None = None
     adjustedUnitPrice: float | None = None
     adjustedUnitCost: float | None = None
     effectiveDate: datetime | None = None
-    allowRepeatServiceAdjustment: bool | None = None
+    allowRepeatService: bool | None = None
 
 
 class ContractServiceBundleAdjustment(AutotaskModel):
@@ -130,11 +132,12 @@ class ContractServiceBundleAdjustment(AutotaskModel):
 
     contractID: int | None = None
     contractServiceBundleID: int | None = None
+    serviceBundleID: int | None = None
+    quoteItemID: int | None = None
     unitChange: int | None = None
     adjustedUnitPrice: float | None = None
-    adjustedUnitCost: float | None = None
     effectiveDate: datetime | None = None
-    allowRepeatServiceAdjustment: bool | None = None
+    allowRepeatServiceBundle: bool | None = None
 
 
 class ContractBillingRule(AutotaskModel):

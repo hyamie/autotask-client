@@ -131,6 +131,23 @@ await em.create_raw("Contacts", {...}, parent_id=9)                             
 
 Typed writes take their URL from the same table.
 
+### Field metadata and child reads
+
+Filter, projection, and write field names are case-insensitive. Unknown names are rejected with
+close matches when available. Field definitions and picklist values are cached for 24 hours, so
+a new picklist value can take up to a day to appear. The cache lives under
+`~/.cache/autotask/fields` by default, or under `AUTOTASK_CACHE_DIR` when set. Each API base URL
+and username pair has its own subdirectory, named with the first 16 hex characters of the
+SHA-256 hash of the base URL, a NUL separator, and the username.
+
+When a child has several possible parents or no published write route, specify `parent_entity`
+alongside `parent_id` in `query` or `get`. For `ExpenseItems`, `Expenses` selects the
+`expenseReportID` reference.
+
+```python
+items = await em.query("ExpenseItems", parent_id=5, parent_entity="Expenses")
+```
+
 ## CLI
 
 Output is JSON by default (designed for scripting/AI consumption). Use `--table` for human-readable output.
@@ -236,16 +253,24 @@ pip install autotask-client[mcp]
 
 | Tool | Description |
 |------|-------------|
-| `autotask_query` | Query any entity with filters and pagination |
-| `autotask_get` | Get a single entity by ID |
+| `autotask_query` | Query any entity with filters and pagination. Supports `labels` and `expand`. |
+| `autotask_get` | Get a single entity by ID. Supports `labels` and `expand`. |
+| `autotask_attachment_download` | Save one attachment to a private file under `~/.cache/autotask/attachments` (or `AUTOTASK_CACHE_DIR`) and return its path |
 | `autotask_create` | Create any entity Autotask allows creating (child entities take `parent_id`, and `parent_entity` when they have several parents) |
 | `autotask_update` | PATCH update of any entity Autotask allows updating (only specified fields change) |
 | `autotask_update_many` | Up to 50 PATCH updates to one entity type in one call (one approval for an exact list); every item is checked before any write, one that fails does not stop the rest, and 3 failures in a row stop the batch |
+| `autotask_batch` | Up to 50 ordered creates and updates across entity types in one call; a later operation can use the ID of an earlier create (`"$t1"`); every item is checked before any write and read back after it |
 | `autotask_delete` | Delete an entity by ID |
 | `autotask_entity_info` | Entity capabilities (canCreate, canQuery, etc.) |
 | `autotask_field_info` | Field definitions, types, picklist references |
 | `autotask_resolve_picklist` | Resolve picklist field to {id: label} mapping |
 | `autotask_whoami` | Authenticated user's resource record |
+| `autotask_usage` | The account's hourly request count, limit and percentage from ThresholdInformation |
+
+`labels` adds picklist labels using the cached field catalog with no extra requests beyond
+loading that catalog. `expand` adds names for selected reference fields. For each referenced
+entity, it sends one query per batch of up to 500 distinct IDs that need a lookup and caches
+the results for one hour.
 
 ### Claude Desktop Configuration
 
@@ -309,7 +334,7 @@ Things this library handles so you don't have to:
 
 - **Zone discovery** — Autotask routes tenants to different datacenters. The client discovers and caches the correct URL automatically.
 - **Auth via headers** — `UserName`, `Secret`, `ApiIntegrationCode` on every request.
-- **Rate limiting** — Progressive throttling at 50% and 75% of the 10k req/hour shared limit. Reads usage from response headers.
+- **Rate budget**: reads the shared hourly count from ThresholdInformation, pauses bulk work at 80% and every request at 90%. Autotask adds its own latency from 50%.
 - **Pagination** — `query_all()` automatically paginates using `id > last_id` (max 500 per page).
 - **Retry** — Transient failures (connection errors, timeouts) retry with exponential backoff (3 attempts).
 - **Concurrency** — Semaphore limits to 3 concurrent requests per endpoint.

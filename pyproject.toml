@@ -41,7 +41,7 @@ dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
     "pytest-httpx>=0.34",
-    "ruff>=0.8",
+    "ruff==0.15.6",
     "mypy>=1.13",
 ]
 
@@ -55,10 +55,15 @@ packages = ["src/autotask"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests"]
+# Tests import this checkout's src, never an editable install of another checkout on sys.path.
+pythonpath = ["src"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
 
 [tool.mypy]
 python_version = "3.12"

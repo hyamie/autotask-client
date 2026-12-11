@@ -1,6 +1,15 @@
 """Shared test fixtures for autotask client tests."""
 
+from pathlib import Path
+
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def field_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    directory = tmp_path / "fields"
+    monkeypatch.setenv("AUTOTASK_CACHE_DIR", str(directory))
+    return directory
 
 
 @pytest.fixture

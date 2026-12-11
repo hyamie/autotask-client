@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from click.testing import CliRunner
 
-from autotask.cli import cli
+from autotask.cli import _safe_cli, cli
+from autotask.exceptions import AutotaskReadBackError, AutotaskWriteUncertainError
 from autotask.models import Company, Resource, Task, TaskNote, Ticket, TicketNote
 
 
@@ -520,3 +521,18 @@ class TestFilterParsing:
         result = runner.invoke(cli, ["--table", "query", "Tickets", "status=99"], env=env_vars)
         assert result.exit_code == 0
         assert "No results." in result.output
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        AutotaskReadBackError("Tickets", 71, TimeoutError("slow")),
+        AutotaskWriteUncertainError("The write may have landed"),
+    ],
+)
+def test_entrypoint_reports_write_outcomes_as_json(error, capsys):
+    with patch("autotask.cli.cli", side_effect=error), pytest.raises(SystemExit) as exit_info:
+        _safe_cli()
+
+    assert exit_info.value.code == 1
+    assert json.loads(capsys.readouterr().err) == {"error": "autotask", "message": str(error)}

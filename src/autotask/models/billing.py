@@ -93,12 +93,8 @@ class Service(AutotaskModel):
     isActive: bool | None = None
     createDate: datetime | None = None
     creatorResourceID: int | None = None
-    updateDate: datetime | None = None
-    lastModifiedBy: int | None = None
-    allocationCodeID: int | None = None
     markupRate: float | None = None
     serviceLevelAgreementID: int | None = None
-    vendorAccountID: int | None = None
     invoiceDescription: str | None = None
 
 
@@ -113,9 +109,6 @@ class ServiceBundle(AutotaskModel):
     isActive: bool | None = None
     createDate: datetime | None = None
     creatorResourceID: int | None = None
-    updateDate: datetime | None = None
-    lastModifiedBy: int | None = None
-    allocationCodeID: int | None = None
     invoiceDescription: str | None = None
 
 

@@ -23,12 +23,10 @@ class Task(AutotaskModel):
     assignedResourceID: int | None = None
     departmentID: int | None = None
     estimatedHours: float | None = None
-    hoursWorked: float | None = None
     startDateTime: datetime | None = None
     endDateTime: datetime | None = None
     completedDateTime: datetime | None = None
     createDateTime: datetime | None = None
     lastActivityDateTime: datetime | None = None
     taskNumber: str | None = None
-    sortOrder: int | None = None
     phaseID: int | None = None

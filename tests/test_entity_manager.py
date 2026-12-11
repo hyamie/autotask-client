@@ -1,6 +1,6 @@
 """Tests for the EntityManager."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 
 import pytest
 
@@ -10,8 +10,37 @@ from autotask.query import Q
 
 
 @pytest.fixture
-def mock_client():
-    return AsyncMock()
+def field_metadata():
+    names = {
+    "Companies": ("companyName",),
+        "Contracts": ("endDate",),
+        "Opportunities": ("status", "title"),
+        "ProjectNotes": ("noteType", "projectID", "publish", "title"),
+        "Resources": ("email",),
+        "SomeEntity": ("isActive",),
+        "Tasks": ("projectID", "title"),
+        "TicketChecklistItems": ("itemName",),
+        "TicketNotes": ("noteType", "publish", "ticketID", "title"),
+        "Tickets": ("companyID", "priority", "status", "title"),
+    }
+    return {
+        entity: {"fields": [{"name": name} for name in fields]}
+        for entity, fields in names.items()
+    }
+
+
+@pytest.fixture
+def mock_client(field_metadata):
+    client = AsyncMock()
+
+    def get(path):
+        entity, _, suffix = path.partition("/")
+        if suffix == "entityInformation/fields":
+            return field_metadata[entity]
+        return client.get.return_value
+
+    client.get.side_effect = get
+    return client
 
 
 @pytest.fixture
@@ -41,12 +70,18 @@ class TestGet:
 
     @pytest.mark.asyncio
     async def test_child_entity(self, manager, mock_client):
-        mock_client.get.return_value = {
-            "item": {"id": 1, "ticketID": 100, "title": "Note 1"}
-        }
+        mock_client.query_all.return_value = [{"id": 1, "ticketID": 100, "title": "Note 1"}]
         result = await manager.get(TicketNote, 1, parent_id=100)
         assert isinstance(result, TicketNote)
-        mock_client.get.assert_called_once_with("Tickets/100/Notes/1")
+        mock_client.get.assert_awaited_once_with("TicketNotes/entityInformation/fields")
+        mock_client.query_all.assert_awaited_once_with(
+            "TicketNotes",
+            [
+                {"field": "id", "op": "eq", "value": 1},
+                {"field": "ticketID", "op": "eq", "value": 100},
+            ],
+            include_fields=None,
+        )
 
     @pytest.mark.asyncio
     async def test_child_without_parent_uses_flat_path(self, manager, mock_client):
@@ -106,8 +141,11 @@ class TestQuery:
         mock_client.query_all.return_value = [{"id": 1, "projectID": 100}]
         await manager.query(ProjectNote, Q(noteType=5), parent_id=100)
         mock_client.query_all.assert_called_once_with(
-            "Projects/100/Notes",
-            [{"field": "noteType", "op": "eq", "value": 5}],
+            "ProjectNotes",
+            [
+                {"field": "noteType", "op": "eq", "value": 5},
+                {"field": "projectID", "op": "eq", "value": 100},
+            ],
             max_records=None,
             include_fields=None,
         )
@@ -155,7 +193,10 @@ class TestCreate:
         ticket = Ticket(title="New", status=1, companyID=100)
         result = await manager.create(ticket)
         assert result.id == 999
-        mock_client.get.assert_called_once_with("Tickets/999")
+        assert mock_client.get.await_args_list == [
+            call("Tickets/entityInformation/fields"),
+            call("Tickets/999"),
+        ]
 
     @pytest.mark.asyncio
     async def test_child_entity_uses_parent_from_field(self, manager, mock_client):
@@ -238,8 +279,11 @@ class TestMetadata:
 
     @pytest.mark.asyncio
     async def test_field_info(self, manager, mock_client):
-        mock_client.get.return_value = {"fields": []}
-        await manager.field_info("Companies")
+        expected = {"fields": [{"name": "companyName"}]}
+        response = await manager.field_info("Companies")
+        assert response == expected
+        response["fields"].append({"name": "test"})
+        assert await manager.field_info("Companies") == expected
         mock_client.get.assert_called_once_with(
             "Companies/entityInformation/fields"
         )
@@ -253,8 +297,8 @@ class TestMetadata:
 
 class TestResolvePicklist:
     @pytest.mark.asyncio
-    async def test_returns_id_label_mapping(self, manager, mock_client):
-        mock_client.get.return_value = {
+    async def test_returns_id_label_mapping(self, manager, field_metadata):
+        field_metadata["Tickets"] = {
             "fields": [
                 {
                     "name": "status",
@@ -271,20 +315,18 @@ class TestResolvePicklist:
         assert result == {1: "New", 5: "Complete", 8: "In Progress"}
 
     @pytest.mark.asyncio
-    async def test_field_not_found_returns_empty(self, manager, mock_client):
-        mock_client.get.return_value = {"fields": [{"name": "title"}]}
+    async def test_field_not_found_returns_empty(self, manager):
         result = await manager.resolve_picklist(Ticket, "nonexistent")
         assert result == {}
 
     @pytest.mark.asyncio
-    async def test_field_with_no_picklist_values(self, manager, mock_client):
-        mock_client.get.return_value = {"fields": [{"name": "status"}]}
+    async def test_field_with_no_picklist_values(self, manager):
         result = await manager.resolve_picklist(Ticket, "status")
         assert result == {}
 
     @pytest.mark.asyncio
-    async def test_skips_entries_with_null_value(self, manager, mock_client):
-        mock_client.get.return_value = {
+    async def test_skips_entries_with_null_value(self, manager, field_metadata):
+        field_metadata["Tickets"] = {
             "fields": [
                 {
                     "name": "priority",
@@ -337,7 +379,7 @@ class TestIncludeFields:
         mock_client.query_all.return_value = [{"id": 7, "endDate": "2033-11-16"}]
         result = await manager.get("Contracts", 7, fields=["endDate"])
         assert result == {"id": 7, "endDate": "2033-11-16"}
-        mock_client.get.assert_not_called()
+        mock_client.get.assert_awaited_once_with("Contracts/entityInformation/fields")
         mock_client.query_all.assert_called_once_with(
             "Contracts", [{"field": "id", "op": "eq", "value": 7}], include_fields=["endDate"]
         )
@@ -360,7 +402,10 @@ class TestRawWrites:
         mock_client.query_all.return_value = [{"id": 7, "title": "New opp"}]
         result = await manager.create_raw("Opportunities", {"id": 1, "title": "New opp"})
         assert result == {"id": 7, "title": "New opp"}
-        mock_client.get.assert_called_once_with("Opportunities/entityInformation")
+        assert mock_client.get.await_args_list == [
+            call("Opportunities/entityInformation/fields"),
+            call("Opportunities/entityInformation"),
+        ]
         mock_client.post.assert_called_once_with("Opportunities", json={"title": "New opp"})
 
     @pytest.mark.asyncio
@@ -433,9 +478,16 @@ class TestRawWrites:
     async def test_task_reads_and_deletes_keep_the_flat_path(self, manager, mock_client):
         from autotask.models import Task
 
-        mock_client.get.return_value = {"item": {"id": 9, "projectID": 3}}
+        mock_client.query_all.return_value = [{"id": 9, "projectID": 3}]
         await manager.get(Task, 9, parent_id=3)
-        mock_client.get.assert_called_once_with("Tasks/9")
+        mock_client.query_all.assert_awaited_once_with(
+            "Tasks",
+            [
+                {"field": "id", "op": "eq", "value": 9},
+                {"field": "projectID", "op": "eq", "value": 3},
+            ],
+            include_fields=None,
+        )
         await manager.delete(Task, 9, parent_id=3)
         mock_client.delete.assert_called_once_with("Tasks/9")
 
@@ -446,14 +498,17 @@ class TestRawWrites:
             await manager.create(note)
 
     @pytest.mark.asyncio
-    async def test_task_update_reads_its_project_when_none_is_given(self, manager, mock_client):
+    async def test_task_update_reads_its_project_when_none_is_given(
+        self, manager, mock_client, field_metadata
+    ):
         from autotask.models import Task
 
-        mock_client.query_all.return_value = [{"id": 9, "projectID": 3}]
+        field_metadata["Tasks"] = {"fields": [{"name": "ProjectID"}, {"name": "title"}]}
+        mock_client.query_all.return_value = [{"id": 9, "ProjectID": 3}]
         mock_client.patch.return_value = {"item": {"id": 9, "projectID": 3, "title": "Renamed"}}
         await manager.update(Task(id=9, title="Renamed"))
         mock_client.query_all.assert_called_once_with(
-            "Tasks", [{"field": "id", "op": "eq", "value": 9}], include_fields=["projectID"]
+            "Tasks", [{"field": "id", "op": "eq", "value": 9}], include_fields=["ProjectID"]
         )
         mock_client.patch.assert_called_once_with(
             "Projects/3/Tasks", json={"id": 9, "title": "Renamed"}
