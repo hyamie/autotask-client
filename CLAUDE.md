@@ -7,7 +7,7 @@ Python client library for the Autotask REST API.
 - **Package:** `src/autotask/`
 - **Tests:** `tests/`
 - **Install (dev):** `pip install -e ".[dev]"`
-- **Run tests:** `pytest`
+- **Run tests:** CI runs `pytest` on the pull request; on RipOrDie run only the one test file you are editing
 - **Lint:** `ruff check src/ tests/`
 - **Type check:** `mypy src/`
 
