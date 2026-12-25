@@ -39,6 +39,7 @@ Python client library for the Autotask REST API.
 
 - Unit tests mock httpx responses (never hit real API in CI)
 - Integration tests (manual) use real creds from 1Password
+- **Where tests run:** on the CI tower, never on RipOrDie, which stops them. For the whole suite, push the branch, open a pull request and read its run (`/verify ci`). On RipOrDie run only the one test file you are editing. The test commands in this file are what the tower runs.
 - Use pytest-httpx for response mocking
 
 ## Credentials
