@@ -11,7 +11,9 @@ server for agent access. Python 3.12+, managed with uv (see `uv.lock`); builds w
 
 ## Verify
 
-Run after any change (documentation included):
+**Where tests run:** on the CI tower, never on RipOrDie, which stops them. For the whole suite, push the branch, open a pull request and read its run (`/verify ci`). On RipOrDie run only the one test file you are editing. The test commands in this file are what the tower runs.
+
+The tower runs this on every pull request:
 
 ```
 pytest && ruff check src/ tests/ && mypy src/
