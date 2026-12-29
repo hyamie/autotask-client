@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, call
 import pytest
 
 from autotask.entities.manager import EntityManager
+from autotask.exceptions import AutotaskAPIError
 from autotask.models import Company, ProjectNote, Resource, Ticket, TicketNote
 from autotask.query import Q
 
@@ -293,6 +294,34 @@ class TestMetadata:
         mock_client.get.return_value = {}
         await manager.entity_info("SomeEntity")
         mock_client.get.assert_called_once_with("SomeEntity/entityInformation")
+
+    @pytest.mark.asyncio
+    async def test_user_defined_field_info(self, manager, mock_client, field_metadata):
+        expected = {
+            "fields": [
+                {
+                    "name": "Service Tier",
+                    "isPickList": True,
+                    "picklistValues": [{"value": "1", "label": "Gold"}],
+                }
+            ]
+        }
+        mock_client.get.return_value = expected
+        assert await manager.user_defined_field_info(Ticket) == expected
+        mock_client.get.assert_awaited_once_with("Tickets/entityInformation/userDefinedFields")
+        assert await manager.field_info(Ticket) == field_metadata["Tickets"]
+
+    @pytest.mark.asyncio
+    async def test_user_defined_field_info_empty(self, manager, mock_client):
+        mock_client.get.return_value = {"fields": []}
+        assert await manager.user_defined_field_info("Companies") == {"fields": []}
+        mock_client.get.assert_awaited_once_with("Companies/entityInformation/userDefinedFields")
+
+    @pytest.mark.asyncio
+    async def test_user_defined_field_info_propagates_errors(self, manager, mock_client):
+        mock_client.get.side_effect = AutotaskAPIError("Access denied", status_code=403)
+        with pytest.raises(AutotaskAPIError, match="Access denied"):
+            await manager.user_defined_field_info(Ticket)
 
 
 class TestResolvePicklist:
