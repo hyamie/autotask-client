@@ -663,6 +663,13 @@ class EntityManager:
     async def _fetch_field_info(self, entity: str) -> dict[str, Any]:
         return await self._client.get(f"{entity}/entityInformation/fields")
 
+    async def user_defined_field_info(
+        self, entity_type: type[AutotaskModel] | str
+    ) -> dict[str, Any]:
+        """Get user-defined field definitions separately from the standard field catalog."""
+        path = self._entity_path(entity_type)
+        return await self._client.get(f"{path}/entityInformation/userDefinedFields")
+
     async def resolve_picklist(
         self, entity_type: type[AutotaskModel] | str, field_name: str
     ) -> dict[int, str]:
