@@ -16,6 +16,7 @@ from autotask import mcp_server
 from autotask.client import AutotaskClient
 from autotask.entities.manager import EntityManager
 from autotask.exceptions import AutotaskAPIError, AutotaskFieldError
+from autotask.metadata import EntityFields
 from autotask.query import Q
 
 
@@ -228,7 +229,7 @@ def identity_cache(backend, field_cache):
 async def test_queries_and_field_tools_share_cache(backend, identity_cache):
     metadata = {"fields": [{
         "name": "status", "isQueryable": True, "isReadOnly": False,
-        "isPicklist": True, "picklistValues": [{"value": 8, "label": "Complete"}],
+        "isPickList": True, "picklistValues": [{"value": 8, "label": "Complete"}],
         "isReference": False, "referenceEntityType": None,
     }]}
     backend.get.return_value = metadata
@@ -289,3 +290,22 @@ async def test_catalog_fetch_error_surfaces_and_is_retried(backend):
     assert "returned no field list" in error["error"]
     backend.query_all.assert_not_awaited()
     assert await call_tool("autotask_query", **arguments) == []
+
+
+def test_labels_read_the_field_shape_autotask_returns():
+    """The Tickets status field exactly as read live on 2026-12-11, two values kept."""
+    status = {
+        "name": "status", "dataType": "integer", "length": 0, "isRequired": True,
+        "isReadOnly": False, "isQueryable": True, "isReference": False, "referenceEntityType": "",
+        "isPickList": True,
+        "picklistValues": [
+            {"value": "1", "label": "New", "isDefaultValue": True, "sortOrder": 1,
+             "parentValue": "", "isActive": True, "isSystem": True},
+            {"value": "5", "label": "Complete", "isDefaultValue": False, "sortOrder": 10,
+             "parentValue": "", "isActive": True, "isSystem": True},
+        ],
+        "picklistParentValueField": "", "isSupportedWebhookField": True,
+    }
+    fields = EntityFields("Tickets", {"fields": [status]})
+
+    assert fields.inline_labels({"id": 56757, "status": 1}) == {"status_label": "New"}

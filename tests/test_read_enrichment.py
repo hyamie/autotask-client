@@ -20,10 +20,10 @@ def reads(monkeypatch, tmp_path):
         {"name": "title"},
         {
             "name": "status",
-            "isPicklist": True,
+            "isPickList": True,
             "picklistValues": [{"value": "1", "label": "New"}],
         },
-        {"name": "userDefinedFields", "isPicklist": True},
+        {"name": "userDefinedFields", "isPickList": True},
         {"name": "assignedResourceID", "isReference": True, "referenceEntityType": "Resource"},
         {"name": "creatorResourceID", "isReference": True, "referenceEntityType": "Resource"},
         {"name": "departmentID", "isReference": True, "referenceEntityType": "Department"},
